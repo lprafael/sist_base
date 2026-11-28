@@ -77,10 +77,19 @@ export default function MedalleroWKFView({
       return mapEscuelas[norm];
     };
 
+    // Detectar qué divisiones tienen combates explícitos de Repechaje / Bronce (doble 3er puesto WKF)
+    const divisionesConBronceExplicito = new Set<string>();
+    partidos.forEach(p => {
+      const f = (p.fase_nombre || p.fase || '').toLowerCase();
+      if ((f.includes('bronce') || f.includes('tercer') || f.includes('3er')) && p.division_id) {
+        divisionesConBronceExplicito.add(String(p.division_id));
+      }
+    });
+
     partidos.forEach(p => {
       if (p.estado !== 'finalizado') return;
 
-      const fase = (p.fase || '').toLowerCase();
+      const fase = (p.fase_nombre || p.fase || '').toLowerCase();
       const stats = typeof p.estadisticas === 'string' ? JSON.parse(p.estadisticas || '{}') : (p.estadisticas || {});
       const ganadorId = p.ganador_id;
 
@@ -92,7 +101,7 @@ export default function MedalleroWKFView({
       const esGanadorLocal = ganadorId === p.equipo_local_id || ganadorId === p.jugador_local_id || stats.ganador_lado === 'local';
       const esGanadorVisitante = ganadorId === p.equipo_visitante_id || ganadorId === p.jugador_visitante_id || stats.ganador_lado === 'visitante';
 
-      if (fase.includes('final') && !fase.includes('semi') && !fase.includes('cuarto')) {
+      if (fase.includes('final') && !fase.includes('semi') && !fase.includes('cuarto') && !fase.includes('octavo')) {
         // Combate de Final (Define Oro y Plata)
         if (esGanadorLocal) {
           const escOro = getEscuelaObj(escuelaLocal);
@@ -115,8 +124,8 @@ export default function MedalleroWKFView({
           escPlata.puntos += 2;
           if (!escPlata.atletas.includes(atletaLocal)) escPlata.atletas.push(atletaLocal);
         }
-      } else if (fase.includes('bronce') || fase.includes('tercer')) {
-        // Combate por 3er Puesto (Bronce)
+      } else if (fase.includes('bronce') || fase.includes('tercer') || fase.includes('3er')) {
+        // Combate oficial por 3er Puesto (Bronce A o Bronce B del Repechaje WKF)
         if (esGanadorLocal) {
           const escBronce = getEscuelaObj(escuelaLocal);
           escBronce.bronce += 1;
@@ -129,7 +138,8 @@ export default function MedalleroWKFView({
           if (!escBronce.atletas.includes(atletaVisitante)) escBronce.atletas.push(atletaVisitante);
         }
       } else if (fase.includes('semi')) {
-        // En WKF tradicional sin repechaje de bronce, los perdedores de semis obtienen Bronce compartido
+        // Solo otorgar bronce directo a perdedores de semifinal si la división NO tiene combates de repechaje/bronce
+        if (p.division_id && divisionesConBronceExplicito.has(String(p.division_id))) return;
         const perdedorEscuela = esGanadorLocal ? escuelaVisitante : escuelaLocal;
         const perdedorAtleta = esGanadorLocal ? atletaVisitante : atletaLocal;
         const escBronce = getEscuelaObj(perdedorEscuela);

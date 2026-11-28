@@ -6,6 +6,7 @@ import AsignacionCategoriasModal from './AsignacionCategoriasModal';
 import AjedrezController from './AjedrezController';
 import MedalleroWKFView from './MedalleroWKFView';
 import ReportesTorneoWKFModal from './ReportesTorneoWKFModal';
+import LlavesPDFWKFModal from './LlavesPDFWKFModal';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002';
 
@@ -17,6 +18,7 @@ export default function ClasificacionView({ torneoId, torneo, isPublic = false }
   const [showAsignacionModal, setShowAsignacionModal] = useState(false);
   const [vistaMarcialTab, setVistaMarcialTab] = useState<'partidos' | 'medallero'>('partidos');
   const [showReportesModal, setShowReportesModal] = useState(false);
+  const [showLlavesPDFModal, setShowLlavesPDFModal] = useState(false);
 
   // Configuracion de puntos
   const [showConfig, setShowConfig] = useState(false);
@@ -226,6 +228,28 @@ export default function ClasificacionView({ torneoId, torneo, isPublic = false }
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {/* Botón Portal de Inscripción Masiva por Dojo */}
+          {isMarcialSport && (
+            <a
+              href={`/torneos/${torneoId}/inscripcion-dojo`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+            >
+              <Building size={15} /> Inscripción por Dojo
+            </a>
+          )}
+
+          {/* Botón Exportar Llaves WKF en PDF (Árbol + QR + Firmas) */}
+          {isMarcialSport && (
+            <button
+              onClick={() => setShowLlavesPDFModal(true)}
+              className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm"
+            >
+              <Printer size={15} /> Llaves PDF (QR)
+            </button>
+          )}
+
           {/* Botón Reportes por Escuela (Senseis) */}
           {isMarcialSport && (
             <button
@@ -613,6 +637,17 @@ export default function ClasificacionView({ torneoId, torneo, isPublic = false }
           torneoId={torneoId}
           torneo={torneo}
           onClose={() => setShowReportesModal(false)}
+        />
+      )}
+
+      {/* Modal Llaves Oficiales WKF en PDF (Árbol + QR + Firmas + Repechaje) */}
+      {showLlavesPDFModal && (
+        <LlavesPDFWKFModal
+          torneoId={torneoId}
+          torneo={torneo}
+          partidos={partidos}
+          onClose={() => setShowLlavesPDFModal(false)}
+          onRefresh={() => fetchData(true)}
         />
       )}
     </div>

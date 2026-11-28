@@ -21,6 +21,7 @@ import AjedrezController from '@/components/torneo-admin/modulos/AjedrezControll
 import AjedrezParticipantesView from '@/components/torneo-admin/modulos/AjedrezParticipantesView';
 import AjedrezCircuitosView from '@/components/torneo-admin/modulos/AjedrezCircuitosView';
 import TorneoReconocimientosView from '@/components/torneo-admin/modulos/TorneoReconocimientosView';
+import RankingFederativoWKFView from '@/components/torneo-admin/modulos/RankingFederativoWKFView';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002';
 
@@ -159,6 +160,15 @@ export default function TorneoAdminPage() {
           </div>
         );
       case 'rankings':
+        return (
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 md:p-8 min-h-[60vh]">
+            <RankingFederativoWKFView
+              torneoId={id as string}
+              organizadorId={torneo?.organizador_id}
+              torneoNombre={torneo?.nombre}
+            />
+          </div>
+        );
       case 'multimedia':
         return (
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-8 min-h-[60vh]">

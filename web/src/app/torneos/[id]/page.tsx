@@ -14,6 +14,7 @@ import StreamingView from '@/components/torneo-admin/modulos/StreamingView';
 import AjedrezController from '@/components/torneo-admin/modulos/AjedrezController';
 import ClasificacionView from '@/components/torneo-admin/modulos/ClasificacionView';
 import TorneoReconocimientosView from '@/components/torneo-admin/modulos/TorneoReconocimientosView';
+import RankingFederativoWKFView from '@/components/torneo-admin/modulos/RankingFederativoWKFView';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002';
 
@@ -97,10 +98,13 @@ export default function TournamentDetailPage() {
         );
       case 'rankings':
         return (
-          <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8 relative">
-            <h2 className="text-xl sm:text-2xl font-black text-slate-800 mb-4 sm:mb-6 uppercase">Rankings y Encuestas</h2>
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-8 min-h-[60vh]">
-               <p className="text-slate-500">Vota por los mejores jugadores del campeonato.</p>
+          <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 md:p-8 relative">
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-6 md:p-8 min-h-[60vh]">
+              <RankingFederativoWKFView
+                torneoId={id as string}
+                organizadorId={tournament?.organizador_id}
+                torneoNombre={tournament?.nombre}
+              />
             </div>
           </main>
         );

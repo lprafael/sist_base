@@ -532,12 +532,42 @@ async def avanzar_llave_karate(session: AsyncSession, partido_id: str) -> Option
     """), {"jid": str(jug) if jug else None, "eid": str(eq) if eq else None, "pid": str(partido_id)})
 
     resultado = {"ganador_lado": lado}
+    # Caso A: Combate de Repechaje WKF -> avanzar al siguiente escalón de su rama
+    if br and br.get("tipo") == "repechaje" and jug:
+        paso_actual = int(br.get("paso", 0))
+        total_pasos = int(br.get("total_pasos", 0))
+        rama = br.get("rama")
+        if paso_actual + 1 < total_pasos and rama:
+            sig_rep = (await session.execute(text("""
+                SELECT id FROM torneos.partidos
+                WHERE torneo_id = CAST(:tid AS UUID) AND division_id = CAST(:did AS UUID)
+                  AND estadisticas->'bracket'->>'tipo' = 'repechaje'
+                  AND estadisticas->'bracket'->>'rama' = :rama
+                  AND (estadisticas->'bracket'->>'paso')::int = :paso
+            """), {
+                "tid": str(p["torneo_id"]),
+                "did": str(p["division_id"]),
+                "rama": rama,
+                "paso": paso_actual + 1,
+            })).scalar()
+            if sig_rep:
+                await session.execute(text("""
+                    UPDATE torneos.partidos
+                    SET jugador_local_id = CAST(:jid AS UUID), equipo_local_id = CAST(:eid AS UUID)
+                    WHERE id = CAST(:sid AS UUID) AND estado <> 'finalizado'
+                """), {"jid": str(jug), "eid": str(eq) if eq else None, "sid": str(sig_rep)})
+                resultado["siguiente_partido"] = str(sig_rep)
+        await session.commit()
+        return resultado
+
+    # Caso B: Combate de llave principal -> avanzar a siguiente ronda
     if br and br.get("ronda", 0) < br.get("rondas", 0) and jug:
         sig_r, sig_pos = br["ronda"] + 1, br["pos"] // 2
         destino = "local" if br["pos"] % 2 == 0 else "visitante"
         sig = (await session.execute(text("""
             SELECT id FROM torneos.partidos
             WHERE torneo_id = CAST(:tid AS UUID) AND division_id = CAST(:did AS UUID)
+              AND COALESCE(estadisticas->'bracket'->>'tipo', 'principal') = 'principal'
               AND (estadisticas->'bracket'->>'ronda')::int = :r
               AND (estadisticas->'bracket'->>'pos')::int = :pos
         """), {"tid": str(p["torneo_id"]), "did": str(p["division_id"]), "r": sig_r, "pos": sig_pos})).scalar()
@@ -548,8 +578,166 @@ async def avanzar_llave_karate(session: AsyncSession, partido_id: str) -> Option
                 WHERE id = CAST(:sid AS UUID) AND estado <> 'finalizado'
             """), {"jid": str(jug), "eid": str(eq) if eq else None, "sid": str(sig)})
             resultado["siguiente_partido"] = str(sig)
+
+        # Si acaba de finalizar una Semifinal (ronda == rondas - 1), generar automáticamente la rama de Repechaje WKF
+        if br.get("ronda") == br.get("rondas", 0) - 1 and p.get("division_id"):
+            rama = "A" if br.get("pos", 0) == 0 else "B"
+            rep_creados = await _generar_repechaje_rama(
+                session, str(p["torneo_id"]), str(p["division_id"]), str(jug), rama,
+                int(st.get("area") or 1), st.get("modalidad") == "kata"
+            )
+            if rep_creados:
+                resultado["repechaje_generado"] = rep_creados
+
     await session.commit()
     return resultado
+
+
+async def _generar_repechaje_rama(
+    session: AsyncSession,
+    torneo_id: str,
+    division_id: str,
+    finalista_jugador_id: str,
+    rama: str,
+    area: int,
+    kata: bool,
+) -> list[str]:
+    """
+    Regla oficial WKF de Repechaje (doble 3.º puesto):
+    Toma todos los competidores derrotados por el finalista en orden ascendente de ronda
+    (ej. Octavos -> Cuartos -> Semifinal) y genera los combates escalonados de su rama
+    hasta el combate oficial por el 3er Puesto (Bronce A o Bronce B).
+    """
+    # Evitar duplicar si esta rama ya tiene combates de repechaje creados
+    ya_existe = (await session.execute(text("""
+        SELECT COUNT(*) FROM torneos.partidos
+        WHERE torneo_id = CAST(:tid AS UUID) AND division_id = CAST(:did AS UUID)
+          AND estadisticas->'bracket'->>'tipo' = 'repechaje'
+          AND estadisticas->'bracket'->>'rama' = :rama
+    """), {"tid": torneo_id, "did": division_id, "rama": rama})).scalar()
+    if ya_existe and ya_existe > 0:
+        return []
+
+    # Buscar todos los combates ganados por este finalista en la llave principal de esta división
+    combates = [dict(r) for r in (await session.execute(text("""
+        SELECT id, jugador_local_id, jugador_visitante_id, equipo_local_id, equipo_visitante_id,
+               ganador_jugador_id, estadisticas, numero_ronda
+        FROM torneos.partidos
+        WHERE torneo_id = CAST(:tid AS UUID) AND division_id = CAST(:did AS UUID)
+          AND estado = 'finalizado'
+          AND COALESCE(estadisticas->'bracket'->>'tipo', 'principal') = 'principal'
+          AND (jugador_local_id = CAST(:fid AS UUID) OR jugador_visitante_id = CAST(:fid AS UUID))
+        ORDER BY COALESCE((estadisticas->'bracket'->>'ronda')::int, numero_ronda, 1) ASC
+    """), {"tid": torneo_id, "did": division_id, "fid": finalista_jugador_id})).mappings().all()]
+
+    derrotados = []
+    for c in combates:
+        st_c = c["estadisticas"] if isinstance(c["estadisticas"], dict) else json.loads(c["estadisticas"] or "{}")
+        br_c = st_c.get("bracket") or {}
+        # No incluir la Final misma
+        if br_c.get("rondas") and br_c.get("ronda") == br_c.get("rondas"):
+            continue
+        if str(c["jugador_local_id"]) == finalista_jugador_id and c["jugador_visitante_id"]:
+            derrotados.append((str(c["jugador_visitante_id"]), str(c["equipo_visitante_id"]) if c["equipo_visitante_id"] else None))
+        elif str(c["jugador_visitante_id"]) == finalista_jugador_id and c["jugador_local_id"]:
+            derrotados.append((str(c["jugador_local_id"]), str(c["equipo_local_id"]) if c["equipo_local_id"] else None))
+
+    # Se necesitan al menos 2 derrotados para disputar repechaje (si solo hubo 1, es Bronce directo)
+    if len(derrotados) < 2:
+        return []
+
+    # Escalera WKF:
+    # Paso 0: derrotados[0] vs derrotados[1]
+    # Paso k (k >= 1): ganador(paso k-1) [en local] vs derrotados[k+1] [en visitante]
+    total_pasos = len(derrotados) - 1
+    creados = []
+    for paso in range(total_pasos):
+        mid = str(uuid.uuid4())
+        es_bronce = (paso == total_pasos - 1)
+        fase_nom = f"3er Puesto (Bronce {rama})" if es_bronce else f"Repechaje {rama} — Ronda {paso + 1}"
+        br_rep = {
+            "division_id": division_id,
+            "tipo": "repechaje",
+            "rama": rama,
+            "paso": paso,
+            "total_pasos": total_pasos,
+            "es_bronce": es_bronce,
+        }
+        loc_j, loc_e = (derrotados[0] if paso == 0 else (None, None))
+        vis_j, vis_e = derrotados[paso + 1]
+        await session.execute(text("""
+            INSERT INTO torneos.partidos
+                (id, torneo_id, division_id, fase, fase_nombre, ronda, numero_ronda, jornada,
+                 estado, goles_local, goles_visitante,
+                 jugador_local_id, equipo_local_id, jugador_visitante_id, equipo_visitante_id,
+                 estadisticas)
+            VALUES (
+                CAST(:id AS UUID), CAST(:tid AS UUID), CAST(:did AS UUID), 'repechaje',
+                :fn, :fn, :nr, :jor, 'programado', 0, 0,
+                CAST(:lj AS UUID), CAST(:le AS UUID), CAST(:vj AS UUID), CAST(:ve AS UUID),
+                :st
+            )
+        """), {
+            "id": mid, "tid": torneo_id, "did": division_id,
+            "fn": fase_nom, "nr": 100 + paso, "jor": 1 if rama == "A" else 2,
+            "lj": loc_j, "le": loc_e, "vj": vis_j, "ve": vis_e,
+            "st": json.dumps(_stats_iniciales(area, br_rep, kata)),
+        })
+        creados.append(mid)
+    return creados
+
+
+class RepechajeRequest(BaseModel):
+    division_id: Optional[str] = None
+
+
+@router.post("/{torneo_id}/repechaje")
+async def generar_repechajes_torneo(
+    torneo_id: str,
+    payload: RepechajeRequest = RepechajeRequest(),
+    session: AsyncSession = Depends(get_session),
+    current_user: dict = Depends(get_current_user),
+):
+    """Genera manualmente las llaves de Repechaje WKF (doble 3.º puesto) para semifinales ya finalizadas."""
+    await verificar_gestor_torneo(session, torneo_id, current_user)
+    filtro_div = "AND division_id = CAST(:did AS UUID)" if payload.division_id else ""
+    params = {"tid": torneo_id}
+    if payload.division_id:
+        params["did"] = payload.division_id
+
+    semis = [dict(r) for r in (await session.execute(text(f"""
+        SELECT id, division_id, ganador_jugador_id, estadisticas, goles_local, goles_visitante,
+               jugador_local_id, jugador_visitante_id, equipo_local_id, equipo_visitante_id
+        FROM torneos.partidos
+        WHERE torneo_id = CAST(:tid AS UUID) {filtro_div}
+          AND estado = 'finalizado'
+          AND COALESCE(estadisticas->'bracket'->>'tipo', 'principal') = 'principal'
+          AND (estadisticas->'bracket'->>'ronda')::int = (estadisticas->'bracket'->>'rondas')::int - 1
+    """), params)).mappings().all()]
+
+    total_creados = 0
+    for s in semis:
+        st_s = s["estadisticas"] if isinstance(s["estadisticas"], dict) else json.loads(s["estadisticas"] or "{}")
+        br_s = st_s.get("bracket") or {}
+        lado = _lado_ganador(s)
+        if not lado or not s.get("division_id"):
+            continue
+        fid = s.get(f"jugador_{lado}_id") or s.get("ganador_jugador_id")
+        if not fid:
+            continue
+        rama = "A" if br_s.get("pos", 0) == 0 else "B"
+        creados = await _generar_repechaje_rama(
+            session, torneo_id, str(s["division_id"]), str(fid), rama,
+            int(st_s.get("area") or 1), st_s.get("modalidad") == "kata"
+        )
+        total_creados += len(creados)
+    await session.commit()
+    return {
+        "ok": True,
+        "combates_repechaje_creados": total_creados,
+        "mensaje": f"Se generaron {total_creados} combate(s) de Repechaje oficial WKF (doble bronce)." if total_creados
+                   else "No hay nuevas ramas de repechaje pendientes (o los finalistas solo disputaron semifinal).",
+    }
 
 
 # ─── 5. Pesaje oficial ────────────────────────────────────────────────────────
@@ -619,4 +807,717 @@ async def pesaje(torneo_id: str, payload: PesajeRequest,
         "walkovers_aplicados": wo,
         "mensaje": "Apto para competir" if apto else "Peso excedido: atleta descalificado"
                    + (f" y walkover en {len(wo)} combate(s)" if wo else ""),
+    }
+
+
+# ─── 6. Ranking Federativo Anual Multi-Torneo (WKF) ───────────────────────────
+
+@router.get("/ranking-federativo")
+async def ranking_federativo_anual(
+    temporada: Optional[int] = None,
+    organizador_id: Optional[str] = None,
+    categoria: Optional[str] = None,
+    torneo_id: Optional[str] = None,
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Calcula el Ranking Federativo Anual acumulado multi-torneo (1.º=100 pts, 2.º=70 pts, 3.º=50 pts + 10 pts/victoria)
+    por atleta, categoría y dojo/escuela para clasificación a Selección Nacional.
+    """
+    filtros = ["p.estado = 'finalizado'"]
+    params: dict = {}
+
+    if temporada and temporada > 0:
+        filtros.append("EXTRACT(YEAR FROM COALESCE(t.fecha_inicio, t.created_at)) = :temp")
+        params["temp"] = temporada
+
+    if organizador_id:
+        filtros.append("t.organizador_id = CAST(:oid AS UUID)")
+        params["oid"] = organizador_id
+    elif torneo_id:
+        # Si pasan torneo_id, resolver su organizador para agrupar toda la temporada de la misma federación
+        org_row = (await session.execute(
+            text("SELECT organizador_id FROM torneos.torneos WHERE id = CAST(:tid AS UUID)"),
+            {"tid": torneo_id},
+        )).first()
+        if org_row and org_row[0]:
+            filtros.append("t.organizador_id = CAST(:oid AS UUID)")
+            params["oid"] = str(org_row[0])
+
+    filtros.append("""(
+        LOWER(COALESCE(t.deporte, '')) LIKE '%karate%'
+        OR LOWER(COALESCE(t.deporte, '')) LIKE '%marcial%'
+        OR LOWER(COALESCE(t.deporte, '')) LIKE '%wkf%'
+        OR LOWER(COALESCE(t.deporte, '')) LIKE '%asam%'
+        OR p.estadisticas->>'tipo_reglamento' IN ('WKF', 'ASAM')
+    )""")
+
+    where_sql = " AND ".join(filtros)
+
+    rows = [dict(r) for r in (await session.execute(text(f"""
+        SELECT
+            p.id, p.torneo_id, t.nombre AS torneo_nombre,
+            EXTRACT(YEAR FROM COALESCE(t.fecha_inicio, t.created_at))::int AS anio,
+            p.division_id,
+            COALESCE(c.nombre, '') AS cat_nombre,
+            COALESCE(d.nombre, '') AS div_nombre,
+            COALESCE(p.fase_nombre, p.fase, '') AS fase_txt,
+            p.goles_local, p.goles_visitante, p.estadisticas,
+            p.jugador_local_id, p.jugador_visitante_id,
+            p.equipo_local_id, p.equipo_visitante_id,
+            p.ganador_jugador_id, p.ganador_id,
+            COALESCE(jl.nombre, el.nombre, 'Atleta AKA') AS local_nombre,
+            COALESCE(jv.nombre, ev.nombre, 'Atleta AO') AS visitante_nombre,
+            COALESCE(jl.dni, '') AS local_dni,
+            COALESCE(jv.dni, '') AS visitante_dni,
+            COALESCE(el.nombre, 'Independiente') AS local_dojo,
+            COALESCE(ev.nombre, 'Independiente') AS visitante_dojo
+        FROM torneos.partidos p
+        JOIN torneos.torneos t ON t.id = p.torneo_id
+        LEFT JOIN torneos.divisiones d ON d.id = p.division_id
+        LEFT JOIN torneos.categorias c ON c.id = d.categoria_id
+        LEFT JOIN torneos.tournament_players jl ON jl.id = p.jugador_local_id
+        LEFT JOIN torneos.tournament_players jv ON jv.id = p.jugador_visitante_id
+        LEFT JOIN torneos.equipos el ON el.id = p.equipo_local_id
+        LEFT JOIN torneos.equipos ev ON ev.id = p.equipo_visitante_id
+        WHERE {where_sql}
+    """), params)).mappings().all()]
+
+    # Detectar divisiones con combate explícito de Bronce/Repechaje
+    divs_con_bronce = set()
+    torneos_map = {}
+    categorias_set = set()
+    for r in rows:
+        torneos_map[str(r["torneo_id"])] = {"id": str(r["torneo_id"]), "nombre": r["torneo_nombre"], "anio": r["anio"]}
+        cat_label = " — ".join([x for x in (r["cat_nombre"], r["div_nombre"]) if x]) or "General"
+        r["_cat_label"] = cat_label
+        categorias_set.add(cat_label)
+        fl = (r["fase_txt"] or "").lower()
+        if ("bronce" in fl or "tercer" in fl or "3er" in fl) and r["division_id"]:
+            divs_con_bronce.add((str(r["torneo_id"]), str(r["division_id"])))
+
+    atletas_map: dict[str, dict] = {}
+    dojos_map: dict[str, dict] = {}
+
+    def get_atleta(nombre: str, dni: str, dojo: str, cat: str):
+        key = (dni.strip() if dni and dni.strip() else nombre.strip().lower())
+        if key not in atletas_map:
+            atletas_map[key] = {
+                "clave": key,
+                "nombre": nombre.strip(),
+                "dni": dni.strip() if dni else "",
+                "dojo": dojo.strip(),
+                "categorias": set(),
+                "torneos": set(),
+                "oro": 0,
+                "plata": 0,
+                "bronce": 0,
+                "victorias": 0,
+                "puntos": 0,
+            }
+        at = atletas_map[key]
+        if cat:
+            at["categorias"].add(cat)
+        return at
+
+    def get_dojo(dojo: str):
+        key = (dojo or "Independiente").strip()
+        if key not in dojos_map:
+            dojos_map[key] = {
+                "dojo": key,
+                "oro": 0,
+                "plata": 0,
+                "bronce": 0,
+                "victorias": 0,
+                "puntos": 0,
+                "atletas": set(),
+                "torneos": set(),
+            }
+        return dojos_map[key]
+
+    for r in rows:
+        cat_label = r["_cat_label"]
+        if categoria and categoria != "ALL" and categoria.lower() not in cat_label.lower():
+            continue
+
+        lado = _lado_ganador(r)
+        if not lado:
+            continue
+
+        tid_s = str(r["torneo_id"])
+        gan_nom = r["local_nombre"] if lado == "local" else r["visitante_nombre"]
+        gan_dni = r["local_dni"] if lado == "local" else r["visitante_dni"]
+        gan_dojo = r["local_dojo"] if lado == "local" else r["visitante_dojo"]
+        per_nom = r["visitante_nombre"] if lado == "local" else r["local_nombre"]
+        per_dni = r["visitante_dni"] if lado == "local" else r["local_dni"]
+        per_dojo = r["visitante_dojo"] if lado == "local" else r["local_dojo"]
+
+        at_g = get_atleta(gan_nom, gan_dni, gan_dojo, cat_label)
+        at_p = get_atleta(per_nom, per_dni, per_dojo, cat_label)
+        at_g["torneos"].add(tid_s)
+        at_p["torneos"].add(tid_s)
+        at_g["victorias"] += 1
+        at_g["puntos"] += 10
+
+        dj_g = get_dojo(gan_dojo)
+        dj_p = get_dojo(per_dojo)
+        dj_g["atletas"].add(at_g["nombre"])
+        dj_p["atletas"].add(at_p["nombre"])
+        dj_g["torneos"].add(tid_s)
+        dj_p["torneos"].add(tid_s)
+        dj_g["victorias"] += 1
+        dj_g["puntos"] += 10
+
+        fl = (r["fase_txt"] or "").lower()
+        if "final" in fl and "semi" not in fl and "cuarto" not in fl and "octavo" not in fl:
+            # 1.º = 100 pts, 2.º = 70 pts
+            at_g["oro"] += 1
+            at_g["puntos"] += 100
+            at_p["plata"] += 1
+            at_p["puntos"] += 70
+            dj_g["oro"] += 1
+            dj_g["puntos"] += 100
+            dj_p["plata"] += 1
+            dj_p["puntos"] += 70
+        elif "bronce" in fl or "tercer" in fl or "3er" in fl:
+            # 3.º oficial = 50 pts
+            at_g["bronce"] += 1
+            at_g["puntos"] += 50
+            dj_g["bronce"] += 1
+            dj_g["puntos"] += 50
+        elif "semi" in fl:
+            if not (r["division_id"] and (tid_s, str(r["division_id"])) in divs_con_bronce):
+                at_p["bronce"] += 1
+                at_p["puntos"] += 50
+                dj_p["bronce"] += 1
+                dj_p["puntos"] += 50
+
+    ranking_atletas = sorted(
+        [
+            {
+                "nombre": a["nombre"],
+                "dni": a["dni"],
+                "dojo": a["dojo"],
+                "categorias": sorted(list(a["categorias"])),
+                "torneos_disputados": len(a["torneos"]),
+                "oro": a["oro"],
+                "plata": a["plata"],
+                "bronce": a["bronce"],
+                "victorias": a["victorias"],
+                "puntos": a["puntos"],
+            }
+            for a in atletas_map.values()
+        ],
+        key=lambda x: (-x["puntos"], -x["oro"], -x["plata"], -x["bronce"], -x["victorias"], x["nombre"]),
+    )
+
+    ranking_dojos = sorted(
+        [
+            {
+                "dojo": d["dojo"],
+                "atletas_activos": len(d["atletas"]),
+                "torneos_disputados": len(d["torneos"]),
+                "oro": d["oro"],
+                "plata": d["plata"],
+                "bronce": d["bronce"],
+                "victorias": d["victorias"],
+                "puntos": d["puntos"],
+            }
+            for d in dojos_map.values()
+        ],
+        key=lambda x: (-x["puntos"], -x["oro"], -x["plata"], -x["bronce"], x["dojo"]),
+    )
+
+    return {
+        "temporada": temporada or "Histórico",
+        "escala_puntos": {"oro": 100, "plata": 70, "bronce": 50, "victoria": 10},
+        "torneos": list(torneos_map.values()),
+        "categorias": sorted(list(categorias_set)),
+        "ranking_atletas": ranking_atletas,
+        "ranking_dojos": ranking_dojos,
+    }
+
+
+# ─── 7. Portal de Inscripción Masiva por Dojo (Padrón Histórico + Pago Consolidado) ─
+
+@router.get("/{torneo_id}/inscripcion-dojo/padron")
+async def obtener_padron_dojo(
+    torneo_id: str,
+    dojo_nombre: Optional[str] = None,
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Devuelve el contexto del torneo (divisiones, costo unitario, dojos existentes)
+    y el padrón histórico de atletas del dojo (reutilizando DNI, fecha de nacimiento y género
+    de torneos anteriores o de academias.alumnos para evitar re-tipiar en cada torneo).
+    """
+    await _ensure_schema(session)
+    t_row = (await session.execute(text("""
+        SELECT id, nombre, deporte, fecha_inicio, configuracion
+        FROM torneos.torneos
+        WHERE id = CAST(:tid AS UUID)
+    """), {"tid": torneo_id})).mappings().first()
+    if not t_row:
+        raise HTTPException(status_code=404, detail="Torneo no encontrado")
+
+    cfg = t_row["configuracion"] if isinstance(t_row["configuracion"], dict) else json.loads(t_row["configuracion"] or "{}")
+    costo_unitario = int(cfg.get("costo_inscripcion_atleta") or cfg.get("costo_inscripcion") or 100000)
+
+    divisiones = [dict(r) for r in (await session.execute(text("""
+        SELECT d.id, c.id AS categoria_id, c.nombre AS categoria_nombre, d.nombre AS division_nombre, c.modalidad
+        FROM torneos.divisiones d
+        JOIN torneos.categorias c ON c.id = d.categoria_id
+        WHERE c.torneo_id = CAST(:tid AS UUID)
+        ORDER BY c.nombre, d.nombre
+    """), {"tid": torneo_id})).mappings().all()]
+
+    # Lista de dojos conocidos en el historial de MiCancha
+    dojos_hist = [r[0] for r in (await session.execute(text("""
+        SELECT DISTINCT TRIM(e.nombre) AS nombre
+        FROM torneos.equipos e
+        JOIN torneos.torneos t ON t.id = e.torneo_id
+        WHERE TRIM(COALESCE(e.nombre, '')) <> ''
+          AND (
+            LOWER(COALESCE(t.deporte, '')) LIKE '%karate%'
+            OR LOWER(COALESCE(t.deporte, '')) LIKE '%marcial%'
+            OR LOWER(COALESCE(t.deporte, '')) LIKE '%wkf%'
+            OR t.id = CAST(:tid AS UUID)
+          )
+        ORDER BY 1
+    """), {"tid": torneo_id})).all()]
+
+    padron = []
+    if dojo_nombre and dojo_nombre.strip():
+        dn = dojo_nombre.strip()
+        # 1) Atletas históricos de este dojo en torneos anteriores
+        hist_rows = [dict(r) for r in (await session.execute(text("""
+            SELECT DISTINCT ON (LOWER(TRIM(j.nombre)))
+                j.nombre, j.dni, j.fecha_nacimiento, j.genero, j.modalidad, j.peso_verificado
+            FROM torneos.tournament_players j
+            JOIN torneos.equipos e ON e.id = j.torneo_equipo_id
+            WHERE LOWER(TRIM(e.nombre)) = LOWER(TRIM(:dn))
+            ORDER BY LOWER(TRIM(j.nombre)), j.id DESC
+        """), {"dn": dn})).mappings().all()]
+
+        # 2) Marcar cuáles ya están inscritos en este torneo actual
+        ya_inscritos = {
+            r[0].strip().lower()
+            for r in (await session.execute(text("""
+                SELECT j.nombre
+                FROM torneos.tournament_players j
+                JOIN torneos.equipos e ON e.id = j.torneo_equipo_id
+                WHERE e.torneo_id = CAST(:tid AS UUID)
+                  AND LOWER(TRIM(e.nombre)) = LOWER(TRIM(:dn))
+            """), {"tid": torneo_id, "dn": dn})).all()
+            if r[0]
+        }
+
+        for r in hist_rows:
+            padron.append({
+                "nombre": r["nombre"],
+                "dni": r["dni"] or "",
+                "fecha_nacimiento": str(r["fecha_nacimiento"]) if r["fecha_nacimiento"] else "",
+                "genero": r["genero"] or "M",
+                "modalidad": r["modalidad"] or "combate",
+                "peso_declarado": float(r["peso_verificado"]) if r["peso_verificado"] is not None else None,
+                "ya_inscrito": r["nombre"].strip().lower() in ya_inscritos,
+            })
+
+    return {
+        "torneo": {
+            "id": str(t_row["id"]),
+            "nombre": t_row["nombre"],
+            "fecha_inicio": str(t_row["fecha_inicio"]) if t_row["fecha_inicio"] else None,
+            "costo_unitario": costo_unitario,
+        },
+        "divisiones": [
+            {
+                "id": str(d["id"]),
+                "categoria_id": str(d["categoria_id"]),
+                "nombre": f"{d['categoria_nombre']} — {d['division_nombre']}",
+                "modalidad": d["modalidad"] or "combate",
+            }
+            for d in divisiones
+        ],
+        "dojos_disponibles": dojos_hist,
+        "padron": padron,
+    }
+
+
+class AtletaInscripcionDojo(BaseModel):
+    nombre: str
+    dni: Optional[str] = None
+    fecha_nacimiento: Optional[str] = None
+    genero: Optional[str] = "M"
+    modalidad: Optional[str] = "combate"
+    division_id: Optional[str] = None
+    peso_declarado: Optional[float] = None
+
+
+class InscripcionMasivaDojoRequest(BaseModel):
+    dojo_nombre: str
+    sensei_nombre: Optional[str] = None
+    telefono: Optional[str] = None
+    monto_unitario: int = 100000
+    metodo_pago: str = "Transferencia"
+    comprobante_ref: Optional[str] = None
+    atletas: list[AtletaInscripcionDojo]
+
+
+@router.post("/{torneo_id}/inscripcion-dojo/registrar")
+async def registrar_inscripcion_masiva_dojo(
+    torneo_id: str,
+    payload: InscripcionMasivaDojoRequest,
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Inscribe en bloque a todos los atletas seleccionados de un Dojo en el torneo,
+    creando/reutilizando el equipo del dojo y generando un resumen consolidado de pago.
+    """
+    await _ensure_schema(session)
+    dojo = (payload.dojo_nombre or "").strip()
+    if not dojo:
+        raise HTTPException(status_code=400, detail="Ingresá el nombre del Dojo / Escuela.")
+    if not payload.atletas:
+        raise HTTPException(status_code=400, detail="Seleccioná al menos un atleta para inscribir.")
+
+    # Buscar o crear el equipo/dojo en este torneo
+    eq_row = (await session.execute(text("""
+        SELECT id FROM torneos.equipos
+        WHERE torneo_id = CAST(:tid AS UUID) AND LOWER(TRIM(nombre)) = LOWER(TRIM(:nom))
+        LIMIT 1
+    """), {"tid": torneo_id, "nom": dojo})).first()
+
+    if eq_row:
+        equipo_id = str(eq_row[0])
+    else:
+        equipo_id = str(uuid.uuid4())
+        await session.execute(text("""
+            INSERT INTO torneos.equipos (id, torneo_id, nombre, entrenador, telefono_contacto, inscripcion_confirmada)
+            VALUES (CAST(:eid AS UUID), CAST(:tid AS UUID), :nom, :ent, :tel, FALSE)
+        """), {
+            "eid": equipo_id,
+            "tid": torneo_id,
+            "nom": dojo,
+            "ent": (payload.sensei_nombre or "").strip() or None,
+            "tel": (payload.telefono or "").strip() or None,
+        })
+
+    # Mapa division_id -> categoria_id
+    div_cat_map = {
+        str(r[0]): str(r[1])
+        for r in (await session.execute(text("""
+            SELECT d.id, d.categoria_id
+            FROM torneos.divisiones d
+            JOIN torneos.categorias c ON c.id = d.categoria_id
+            WHERE c.torneo_id = CAST(:tid AS UUID)
+        """), {"tid": torneo_id})).all()
+    }
+
+    existentes = {
+        r[0].strip().lower()
+        for r in (await session.execute(text("""
+            SELECT nombre FROM torneos.tournament_players
+            WHERE torneo_equipo_id = CAST(:eid AS UUID)
+        """), {"eid": equipo_id})).all()
+        if r[0]
+    }
+
+    insertados = []
+    omitidos = []
+    for at in payload.atletas:
+        nom = (at.nombre or "").strip()
+        if not nom:
+            continue
+        if nom.lower() in existentes:
+            omitidos.append(nom)
+            continue
+        fnac = None
+        if at.fecha_nacimiento:
+            try:
+                fnac = date.fromisoformat(at.fecha_nacimiento[:10])
+            except Exception:
+                fnac = None
+        did = at.division_id if at.division_id and at.division_id in div_cat_map else None
+        cid = div_cat_map.get(did) if did else None
+        pid = str(uuid.uuid4())
+        await session.execute(text("""
+            INSERT INTO torneos.tournament_players
+                (id, torneo_equipo_id, nombre, dni, fecha_nacimiento, genero, modalidad,
+                 division_id, categoria_id, peso_verificado, estado, activo)
+            VALUES (
+                CAST(:pid AS UUID), CAST(:eid AS UUID), :nom, :dni, :fnac, :gen, :mod,
+                CAST(:did AS UUID), CAST(:cid AS UUID), :peso, 'habilitado', TRUE
+            )
+        """), {
+            "pid": pid,
+            "eid": equipo_id,
+            "nom": nom,
+            "dni": (at.dni or "").strip() or None,
+            "fnac": fnac,
+            "gen": _norm_genero(at.genero) or "M",
+            "mod": _norm_modalidad(at.modalidad) or "combate",
+            "did": did,
+            "cid": cid,
+            "peso": at.peso_declarado,
+        })
+        existentes.add(nom.lower())
+        insertados.append({"id": pid, "nombre": nom, "dni": at.dni or "", "modalidad": at.modalidad or "combate"})
+
+    await session.commit()
+    total_monto = len(insertados) * max(0, int(payload.monto_unitario or 0))
+    return {
+        "ok": True,
+        "equipo_id": equipo_id,
+        "dojo": dojo,
+        "sensei": payload.sensei_nombre,
+        "inscritos_count": len(insertados),
+        "omitidos_duplicados": omitidos,
+        "monto_unitario": payload.monto_unitario,
+        "monto_total_consolidado": total_monto,
+        "metodo_pago": payload.metodo_pago,
+        "comprobante_ref": payload.comprobante_ref,
+        "atletas_inscritos": insertados,
+        "mensaje": f"Se inscribieron {len(insertados)} atleta(s) del dojo {dojo}. Total consolidado: Gs. {total_monto:,}".replace(",", "."),
+    }
+
+
+# ─── 8. Módulo de Árbitros WKF, Licencias y Cronograma por Tatami ─────────────
+
+_arbitros_wkf_schema_ok = False
+
+
+async def _ensure_arbitros_wkf_schema(session: AsyncSession):
+    global _arbitros_wkf_schema_ok
+    if _arbitros_wkf_schema_ok:
+        return
+    for stmt in [
+        "ALTER TABLE torneos.arbitros ADD COLUMN IF NOT EXISTS licencia VARCHAR(80)",
+        "ALTER TABLE torneos.arbitros ADD COLUMN IF NOT EXISTS categoria_habilitada VARCHAR(120)",
+        "ALTER TABLE torneos.arbitros ADD COLUMN IF NOT EXISTS tatami_asignado INTEGER",
+        "ALTER TABLE torneos.arbitros ADD COLUMN IF NOT EXISTS telefono VARCHAR(40)",
+    ]:
+        await session.execute(text(stmt))
+    await session.commit()
+    _arbitros_wkf_schema_ok = True
+
+
+class ArbitroWKFCreate(BaseModel):
+    nombre: str
+    dni: Optional[str] = None
+    rol: str = "Árbitro Principal"
+    licencia: Optional[str] = "Nacional FPK"
+    categoria_habilitada: Optional[str] = "Kumite & Kata"
+    tatami_asignado: Optional[int] = 1
+    telefono: Optional[str] = None
+
+
+class ArbitroWKFUpdate(BaseModel):
+    tatami_asignado: Optional[int] = None
+    licencia: Optional[str] = None
+    categoria_habilitada: Optional[str] = None
+    rol: Optional[str] = None
+
+
+@router.get("/{torneo_id}/arbitros-wkf")
+async def listar_arbitros_wkf(torneo_id: str, session: AsyncSession = Depends(get_session)):
+    await _ensure_arbitros_wkf_schema(session)
+    rows = (await session.execute(text("""
+        SELECT id, nombre, dni, rol, licencia, categoria_habilitada, tatami_asignado, telefono
+        FROM torneos.arbitros
+        WHERE torneo_id = CAST(:tid AS UUID)
+        ORDER BY COALESCE(tatami_asignado, 99) ASC, nombre ASC
+    """), {"tid": torneo_id})).mappings().all()
+    return [
+        {
+            "id": str(r["id"]),
+            "nombre": r["nombre"],
+            "dni": r["dni"],
+            "rol": r["rol"],
+            "licencia": r["licencia"] or "Nacional FPK",
+            "categoria_habilitada": r["categoria_habilitada"] or "Kumite & Kata",
+            "tatami_asignado": r["tatami_asignado"],
+            "telefono": r["telefono"],
+        }
+        for r in rows
+    ]
+
+
+@router.post("/{torneo_id}/arbitros-wkf")
+async def crear_arbitro_wkf(
+    torneo_id: str,
+    payload: ArbitroWKFCreate,
+    session: AsyncSession = Depends(get_session),
+    current_user: dict = Depends(get_current_user),
+):
+    await verificar_gestor_torneo(session, torneo_id, current_user)
+    await _ensure_arbitros_wkf_schema(session)
+    aid = str(uuid.uuid4())
+    await session.execute(text("""
+        INSERT INTO torneos.arbitros
+            (id, torneo_id, nombre, dni, rol, licencia, categoria_habilitada, tatami_asignado, telefono)
+        VALUES
+            (CAST(:id AS UUID), CAST(:tid AS UUID), :nom, :dni, :rol, :lic, :cat, :tat, :tel)
+    """), {
+        "id": aid,
+        "tid": torneo_id,
+        "nom": payload.nombre.strip(),
+        "dni": (payload.dni or "").strip() or None,
+        "rol": payload.rol,
+        "lic": payload.licencia,
+        "cat": payload.categoria_habilitada,
+        "tat": payload.tatami_asignado,
+        "tel": (payload.telefono or "").strip() or None,
+    })
+    await session.commit()
+    return {"ok": True, "id": aid}
+
+
+@router.patch("/{torneo_id}/arbitros-wkf/{arbitro_id}")
+async def actualizar_arbitro_wkf(
+    torneo_id: str,
+    arbitro_id: str,
+    payload: ArbitroWKFUpdate,
+    session: AsyncSession = Depends(get_session),
+    current_user: dict = Depends(get_current_user),
+):
+    await verificar_gestor_torneo(session, torneo_id, current_user)
+    await _ensure_arbitros_wkf_schema(session)
+    await session.execute(text("""
+        UPDATE torneos.arbitros
+        SET tatami_asignado = COALESCE(:tat, tatami_asignado),
+            licencia = COALESCE(:lic, licencia),
+            categoria_habilitada = COALESCE(:cat, categoria_habilitada),
+            rol = COALESCE(:rol, rol)
+        WHERE id = CAST(:aid AS UUID) AND torneo_id = CAST(:tid AS UUID)
+    """), {
+        "tat": payload.tatami_asignado,
+        "lic": payload.licencia,
+        "cat": payload.categoria_habilitada,
+        "rol": payload.rol,
+        "aid": arbitro_id,
+        "tid": torneo_id,
+    })
+    await session.commit()
+    return {"ok": True}
+
+
+@router.delete("/{torneo_id}/arbitros-wkf/{arbitro_id}")
+async def eliminar_arbitro_wkf(
+    torneo_id: str,
+    arbitro_id: str,
+    session: AsyncSession = Depends(get_session),
+    current_user: dict = Depends(get_current_user),
+):
+    await verificar_gestor_torneo(session, torneo_id, current_user)
+    await session.execute(
+        text("DELETE FROM torneos.arbitros WHERE id = CAST(:aid AS UUID) AND torneo_id = CAST(:tid AS UUID)"),
+        {"aid": arbitro_id, "tid": torneo_id},
+    )
+    await session.commit()
+    return {"ok": True}
+
+
+@router.get("/{torneo_id}/cronograma-tatamis")
+async def cronograma_tatamis_wkf(
+    torneo_id: str,
+    hora_inicio: str = "09:00",
+    minutos_combate: int = 4,
+    session: AsyncSession = Depends(get_session),
+):
+    """
+    Calcula el orden de salida y cronograma estimado por Tatami y División,
+    incluyendo los árbitros asignados a cada área.
+    """
+    await _ensure_arbitros_wkf_schema(session)
+    try:
+        hh, mm = [int(x) for x in hora_inicio.split(":")[:2]]
+        base_min = hh * 60 + mm
+    except Exception:
+        base_min = 9 * 60
+    min_c = max(1, min(int(minutos_combate or 4), 20))
+
+    # Árbitros por tatami
+    arbs = (await session.execute(text("""
+        SELECT id, nombre, rol, licencia, categoria_habilitada, tatami_asignado
+        FROM torneos.arbitros
+        WHERE torneo_id = CAST(:tid AS UUID)
+        ORDER BY COALESCE(tatami_asignado, 99), nombre
+    """), {"tid": torneo_id})).mappings().all()
+    arbs_por_tatami: dict[int, list] = {}
+    for a in arbs:
+        t_num = int(a["tatami_asignado"] or 1)
+        arbs_por_tatami.setdefault(t_num, []).append(dict(a))
+
+    # Divisiones y cantidad de combates por tatami
+    divs = (await session.execute(text("""
+        SELECT
+            COALESCE((p.estadisticas->>'area')::int, 1) AS area,
+            p.division_id,
+            COALESCE(c.nombre, 'General') AS cat_nombre,
+            COALESCE(d.nombre, '') AS div_nombre,
+            COUNT(*) AS total_combates,
+            COUNT(*) FILTER (WHERE p.estado = 'finalizado') AS finalizados
+        FROM torneos.partidos p
+        LEFT JOIN torneos.divisiones d ON d.id = p.division_id
+        LEFT JOIN torneos.categorias c ON c.id = d.categoria_id
+        WHERE p.torneo_id = CAST(:tid AS UUID)
+        GROUP BY 1, 2, 3, 4
+        ORDER BY 1 ASC, 3 ASC, 4 ASC
+    """), {"tid": torneo_id})).mappings().all()
+
+    por_tatami: dict[int, list] = {}
+    for d in divs:
+        area = int(d["area"] or 1)
+        por_tatami.setdefault(area, []).append(dict(d))
+
+    all_areas = sorted(set(list(por_tatami.keys()) + list(arbs_por_tatami.keys())) or {1})
+
+    def fmt_hm(total_m: int) -> str:
+        return f"{(total_m // 60) % 24:02d}:{total_m % 60:02d}"
+
+    tatamis_out = []
+    for area in all_areas:
+        cursor = base_min
+        orden_salida = []
+        total_area = 0
+        for idx, d in enumerate(por_tatami.get(area, []), start=1):
+            cnt = int(d["total_combates"] or 0)
+            dur = cnt * min_c
+            inicio_str = fmt_hm(cursor)
+            fin_str = fmt_hm(cursor + dur)
+            cursor += dur + 3  # 3 min de transición entre categorías
+            total_area += cnt
+            nombre_div = " — ".join([x for x in (d["cat_nombre"], d["div_nombre"]) if x])
+            orden_salida.append({
+                "orden": idx,
+                "division_id": str(d["division_id"]) if d["division_id"] else None,
+                "division": nombre_div,
+                "combates": cnt,
+                "finalizados": int(d["finalizados"] or 0),
+                "hora_inicio": inicio_str,
+                "hora_fin": fin_str,
+                "duracion_min": dur,
+            })
+        tatamis_out.append({
+            "tatami": area,
+            "total_combates": total_area,
+            "hora_fin_estimada": fmt_hm(cursor),
+            "arbitros": [
+                {
+                    "id": str(a["id"]),
+                    "nombre": a["nombre"],
+                    "rol": a["rol"],
+                    "licencia": a["licencia"] or "Nacional FPK",
+                    "categoria_habilitada": a["categoria_habilitada"] or "Kumite & Kata",
+                }
+                for a in arbs_por_tatami.get(area, [])
+            ],
+            "orden_salida": orden_salida,
+        })
+
+    return {
+        "hora_inicio": hora_inicio,
+        "minutos_combate": min_c,
+        "tatamis": tatamis_out,
     }
