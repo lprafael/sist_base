@@ -87,6 +87,51 @@ export default function TatamiCameraStation() {
   const uploadingRef = useRef<boolean>(false);
   const lastReviewIdRef = useRef<number | null>(null);
 
+  // Estado sincronizado del cronómetro y marcador para embeber (burn-in) en cada frame del video VR
+  const hudRef = useRef<{
+    timerMs: number;
+    corriendo: boolean;
+    lastTick: number;
+    akaPts: number;
+    aoPts: number;
+  }>({
+    timerMs: 120_000,
+    corriendo: false,
+    lastTick: typeof performance !== "undefined" ? performance.now() : 0,
+    akaPts: 0,
+    aoPts: 0,
+  });
+  const [hudDisplay, setHudDisplay] = useState<{ tiempo: string; corriendo: boolean; aka: number; ao: number }>({
+    tiempo: "02:00.0",
+    corriendo: false,
+    aka: 0,
+    ao: 0,
+  });
+
+  // Cargar duración y marcador iniciales del combate desde DB al abrir la cámara
+  useEffect(() => {
+    if (!torneoId || !matchId || matchId === "123") return;
+    fetch(`${API_URL}/cancha/torneos/${torneoId}/partidos`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((lista) => {
+        if (!Array.isArray(lista)) return;
+        const m = lista.find((p: any) => String(p.id) === String(matchId));
+        if (!m) return;
+        const rawSt = m.estadisticas || {};
+        const st = typeof rawSt === "string" ? (() => { try { return JSON.parse(rawSt); } catch { return {}; } })() : rawSt;
+        const dur = typeof st?.duracion_combate === "number" ? st.duracion_combate : 120;
+        const akaP = st?.local?.puntos ?? m.goles_local ?? 0;
+        const aoP = st?.visitante?.puntos ?? m.goles_visitante ?? 0;
+        hudRef.current.timerMs = dur * 1000;
+        hudRef.current.akaPts = akaP;
+        hudRef.current.aoPts = aoP;
+        const mStr = String(Math.floor(dur / 60)).padStart(2, "0");
+        const sStr = String(dur % 60).padStart(2, "0");
+        setHudDisplay({ tiempo: `${mStr}:${sStr}.0`, corriendo: false, aka: akaP, ao: aoP });
+      })
+      .catch(() => {});
+  }, [torneoId, matchId]);
+
   /* ─── 0. Utilidades de Encabezado Multimedia (WebM y MP4) ─────── */
   const extractInitHeader = useCallback(async (blob: Blob, mime: string): Promise<Blob> => {
     try {
@@ -199,8 +244,117 @@ export default function TatamiCameraStation() {
       }
     }
 
+    let drawInterval: ReturnType<typeof setInterval> | null = null;
+    let recordStream: MediaStream = stream;
+
     try {
-      const recorder = new MediaRecorder(stream, {
+      // Compositor Canvas 30fps: graba el video con el cronómetro oficial WKF (décimas) y marcador embebidos en cada frame
+      const canvas = document.createElement("canvas");
+      canvas.width = 1280;
+      canvas.height = 720;
+      const ctx = canvas.getContext("2d");
+
+      if (ctx && typeof canvas.captureStream === "function") {
+        let uiCounter = 0;
+        drawInterval = setInterval(() => {
+          const vid = videoRef.current;
+          const nowPerf = performance.now();
+          const h = hudRef.current;
+          if (h.corriendo) {
+            const dt = Math.max(0, nowPerf - h.lastTick);
+            h.timerMs = Math.max(0, h.timerMs - dt);
+            if (h.timerMs <= 0) h.corriendo = false;
+          }
+          h.lastTick = nowPerf;
+
+          if (vid && vid.readyState >= 2) {
+            const vw = vid.videoWidth || 1280;
+            const vh = vid.videoHeight || 720;
+            const scale = Math.min(1, 1280 / vw, 720 / vh);
+            const tw = Math.round(vw * scale);
+            const th = Math.round(vh * scale);
+            if (canvas.width !== tw || canvas.height !== th) {
+              canvas.width = tw;
+              canvas.height = th;
+            }
+            ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+
+            // Formatear cronómetro con décimas (MM:SS.d)
+            const totalTenths = Math.ceil(h.timerMs / 100);
+            const mins = Math.floor(totalTenths / 600);
+            const secs = Math.floor((totalTenths % 600) / 10);
+            const tenths = totalTenths % 10;
+            const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
+
+            // Dibujar HUD oficial WKF en esquina superior izquierda
+            const pad = Math.max(12, Math.round(canvas.width * 0.015));
+            const boxH = Math.max(44, Math.round(canvas.height * 0.08));
+            const boxW = Math.round(boxH * 6.8);
+            const fontSizeTime = Math.round(boxH * 0.56);
+            const fontSizeMeta = Math.round(boxH * 0.30);
+
+            ctx.save();
+            ctx.fillStyle = "rgba(8, 13, 28, 0.85)";
+            ctx.strokeStyle = h.timerMs <= 0 ? "#ef4444" : h.timerMs <= 15000 ? "#f59e0b" : "rgba(255,255,255,0.25)";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            if (typeof ctx.roundRect === "function") {
+              ctx.roundRect(pad, pad, boxW, boxH, 10);
+            } else {
+              ctx.rect(pad, pad, boxW, boxH);
+            }
+            ctx.fill();
+            ctx.stroke();
+
+            // Punto de estado (verde corriendo / ámbar pausa / rojo tiempo cumplido)
+            const dotR = Math.max(5, Math.round(boxH * 0.12));
+            ctx.beginPath();
+            ctx.arc(pad + dotR * 2.2, pad + boxH / 2, dotR, 0, Math.PI * 2);
+            ctx.fillStyle = h.timerMs <= 0 ? "#ef4444" : h.corriendo ? "#22c55e" : "#f59e0b";
+            ctx.fill();
+
+            // Cronómetro principal con décimas
+            ctx.font = `900 ${fontSizeTime}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+            ctx.textBaseline = "middle";
+            ctx.fillStyle = h.timerMs <= 0 ? "#f87171" : h.timerMs <= 15000 ? "#fbbf24" : "#ffffff";
+            ctx.fillText(timeStr, pad + dotR * 4.2, pad + boxH / 2 + 1);
+
+            // Separador vertical
+            const sepX = pad + Math.round(boxW * 0.50);
+            ctx.strokeStyle = "rgba(255,255,255,0.2)";
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(sepX, pad + 8);
+            ctx.lineTo(sepX, pad + boxH - 8);
+            ctx.stroke();
+
+            // Marcador AKA - AO y estado
+            ctx.font = `900 ${fontSizeMeta}px system-ui, sans-serif`;
+            ctx.fillStyle = "#f87171";
+            ctx.fillText(`AKA ${h.akaPts}`, sepX + 12, pad + boxH * 0.34);
+            ctx.fillStyle = "#94a3b8";
+            ctx.fillText("·", sepX + Math.round(boxW * 0.19), pad + boxH * 0.34);
+            ctx.fillStyle = "#60a5fa";
+            ctx.fillText(`AO ${h.aoPts}`, sepX + Math.round(boxW * 0.23), pad + boxH * 0.34);
+
+            ctx.font = `700 ${Math.round(fontSizeMeta * 0.85)}px system-ui, sans-serif`;
+            ctx.fillStyle = h.timerMs <= 0 ? "#fca5a5" : h.corriendo ? "#86efac" : "#cbd5e1";
+            const statusTxt = h.timerMs <= 0 ? "FIN TIEMPO" : h.corriendo ? `T${area} · EN CURSO` : `T${area} · YAME`;
+            ctx.fillText(statusTxt, sepX + 12, pad + boxH * 0.72);
+            ctx.restore();
+
+            // Actualizar badge visual en pantalla del celular cada ~200ms
+            uiCounter++;
+            if (uiCounter % 6 === 0) {
+              setHudDisplay({ tiempo: timeStr, corriendo: h.corriendo, aka: h.akaPts, ao: h.aoPts });
+            }
+          }
+        }, 33);
+
+        recordStream = canvas.captureStream(30);
+      }
+
+      const recorder = new MediaRecorder(recordStream, {
         mimeType: selectedMime || undefined,
         videoBitsPerSecond: 1_500_000 // 1.5 Mbps HD 720p (~2.5 MB por clip de 15s)
       });
@@ -250,11 +404,12 @@ export default function TatamiCameraStation() {
     }
 
     return () => {
+      if (drawInterval) clearInterval(drawInterval);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
         mediaRecorderRef.current.stop();
       }
     };
-  }, [stream, cameraActive, extractInitHeader]);
+  }, [stream, cameraActive, extractInitHeader, area]);
 
   /* ─── 4. Generar y Subir Clip de Video ─────────────────────────── */
   const ensamblarYSubirClip = useCallback(
@@ -385,8 +540,33 @@ export default function TatamiCameraStation() {
       sock.onmessage = (evt) => {
         try {
           const msg = JSON.parse(evt.data);
+          const h = hudRef.current;
+
+          // Sincronización de cronómetro y puntaje para el burn-in en video VR
+          if (msg.event === "TIMER_START" || msg.event === "TIMER_RESUME") {
+            if (typeof msg.tiempo === "number") h.timerMs = msg.tiempo * 1000;
+            h.corriendo = true;
+            h.lastTick = performance.now();
+          } else if (msg.event === "TIMER_PAUSE") {
+            if (typeof msg.tiempo === "number") h.timerMs = msg.tiempo * 1000;
+            h.corriendo = false;
+            h.lastTick = performance.now();
+          } else if (msg.event === "TIMER_RESET" || msg.event === "TIMER_SYNC") {
+            if (typeof msg.tiempo === "number") h.timerMs = msg.tiempo * 1000;
+            if (typeof msg.corriendo === "boolean") h.corriendo = msg.corriendo;
+            h.lastTick = performance.now();
+          } else if (msg.event === "SCORE_UPDATE" && msg.state) {
+            if (typeof msg.state.local?.puntos === "number") h.akaPts = msg.state.local.puntos;
+            if (typeof msg.state.visitante?.puntos === "number") h.aoPts = msg.state.visitante.puntos;
+            if (typeof msg.tiempo === "number") h.timerMs = msg.tiempo * 1000;
+            if (typeof msg.corriendo === "boolean") h.corriendo = msg.corriendo;
+            h.lastTick = performance.now();
+          }
+
           // ALERTA DE VIDEO REVIEW SOLICITADO POR EL ÁRBITRO
           if (msg.event === "VR_SOLICITADO") {
+            h.corriendo = false;
+            h.lastTick = performance.now();
             setVrAlerta({
               activo: true,
               color: msg.competidor_color,
@@ -490,7 +670,25 @@ export default function TatamiCameraStation() {
         </div>
 
         {/* Indicadores de Estado */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap justify-end">
+          {/* Cronómetro Sincronizado (embebido en el video VR) */}
+          <div
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-mono font-black ${
+              hudDisplay.corriendo
+                ? "bg-emerald-950/85 border-emerald-500/60 text-emerald-200"
+                : "bg-slate-900/85 border-amber-500/40 text-amber-200"
+            }`}
+            title="Cronómetro oficial embebido en cada frame del Video Review"
+          >
+            <span className={`w-2 h-2 rounded-full ${hudDisplay.corriendo ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
+            <span className="text-sm tracking-tight text-white">{hudDisplay.time}</span>
+            <span className="text-[10px] font-sans font-bold text-slate-300 border-l border-white/20 pl-2">
+              <span className="text-red-400">{hudDisplay.aka}</span>
+              {" - "}
+              <span className="text-blue-400">{hudDisplay.ao}</span>
+            </span>
+          </div>
+
           {/* WebSocket */}
           <div
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-black ${
