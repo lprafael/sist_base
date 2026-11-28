@@ -76,8 +76,111 @@ export default function VRStation() {
 
   // Video player
   const videoRef = useRef<HTMLVideoElement>(null);
+  const videoBoxRef = useRef<HTMLDivElement>(null);
   const [playbackRate, setPlaybackRate] = useState(1.0);
   const [clipUrl, setClipUrl] = useState<string | null>(null);
+
+  // Zoom & Selección de Área (VAR)
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 }); // fracción (-0.5..0.5)
+  const [selectAreaMode, setSelectAreaMode] = useState<boolean>(false);
+  const [dragBox, setDragBox] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const panDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  const clampPan = (x: number, y: number, z: number) => {
+    const maxOffset = Math.max(0, (z - 1) / (2 * z));
+    return {
+      x: Math.max(-maxOffset, Math.min(maxOffset, x)),
+      y: Math.max(-maxOffset, Math.min(maxOffset, y)),
+    };
+  };
+
+  const resetZoom = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setDragBox(null);
+    setSelectAreaMode(false);
+  }, []);
+
+  const applyZoomLevel = (nextZ: number) => {
+    const z = Math.max(1, Math.min(6, nextZ));
+    setZoom(z);
+    setPan(prev => clampPan(prev.x, prev.y, z));
+  };
+
+  const getRelCoords = (clientX: number, clientY: number) => {
+    const rect = videoBoxRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width || !rect.height) return null;
+    const u = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const v = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    return { u, v, rect };
+  };
+
+  const handleVideoPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!clipUrl) return;
+    const rel = getRelCoords(e.clientX, e.clientY);
+    if (!rel) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (selectAreaMode) {
+      setDragBox({ x1: rel.u, y1: rel.v, x2: rel.u, y2: rel.v });
+    } else if (zoom > 1) {
+      panDragRef.current = { startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y };
+    }
+  };
+
+  const handleVideoPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (selectAreaMode && dragBox) {
+      const rel = getRelCoords(e.clientX, e.clientY);
+      if (rel) setDragBox(prev => prev ? { ...prev, x2: rel.u, y2: rel.v } : null);
+      return;
+    }
+    if (panDragRef.current && videoBoxRef.current) {
+      const rect = videoBoxRef.current.getBoundingClientRect();
+      const dx = (e.clientX - panDragRef.current.startX) / (rect.width * zoom);
+      const dy = (e.clientY - panDragRef.current.startY) / (rect.height * zoom);
+      setPan(clampPan(panDragRef.current.origX + dx, panDragRef.current.origY + dy, zoom));
+    }
+  };
+
+  const handleVideoPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (selectAreaMode && dragBox) {
+      const dw = Math.abs(dragBox.x2 - dragBox.x1);
+      const dh = Math.abs(dragBox.y2 - dragBox.y1);
+      if (dw > 0.03 && dh > 0.03) {
+        const uc = (dragBox.x1 + dragBox.x2) / 2;
+        const vc = (dragBox.y1 + dragBox.y2) / 2;
+        const u0c = 0.5 + (uc - 0.5) / zoom - pan.x;
+        const v0c = 0.5 + (vc - 0.5) / zoom - pan.y;
+        const nextZ = Math.max(1.5, Math.min(6, zoom / Math.max(dw, dh)));
+        setZoom(nextZ);
+        setPan(clampPan(0.5 - u0c, 0.5 - v0c, nextZ));
+      }
+      setDragBox(null);
+      setSelectAreaMode(false);
+    }
+    panDragRef.current = null;
+    try { e.currentTarget.releasePointerCapture(e.pointerId); } catch {}
+  };
+
+  const handleVideoDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!clipUrl || selectAreaMode) return;
+    if (zoom > 1.05) {
+      resetZoom();
+      return;
+    }
+    const rel = getRelCoords(e.clientX, e.clientY);
+    if (!rel) return;
+    const nextZ = 3;
+    setZoom(nextZ);
+    setPan(clampPan(0.5 - rel.u, 0.5 - rel.v, nextZ));
+  };
+
+  const handleVideoWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (!clipUrl) return;
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.5 : -0.5;
+    applyZoomLevel(zoom + delta);
+  };
 
   // WebSocket
   const wsRef = useRef<WebSocket | null>(null);
@@ -515,18 +618,44 @@ export default function VRStation() {
             borderRadius: 20,
             overflow: "hidden",
           }}>
-            {/* Video */}
-            <div style={{ background: "#000", aspectRatio: "16/9", position: "relative" }}>
+            {/* Video con Zoom y Selección de Área */}
+            <div
+              ref={videoBoxRef}
+              onPointerDown={handleVideoPointerDown}
+              onPointerMove={handleVideoPointerMove}
+              onPointerUp={handleVideoPointerUp}
+              onDoubleClick={handleVideoDoubleClick}
+              onWheel={handleVideoWheel}
+              style={{
+                background: "#000",
+                aspectRatio: "16/9",
+                position: "relative",
+                overflow: "hidden",
+                touchAction: selectAreaMode || zoom > 1 ? "none" : "auto",
+                cursor: selectAreaMode ? "crosshair" : zoom > 1 ? "grab" : "zoom-in",
+                userSelect: "none",
+              }}
+            >
               <video
                 key={clipUrl || "empty"}
                 ref={videoRef}
-                style={{ width: "100%", height: "100%", objectFit: "contain", display: clipUrl ? "block" : "none" }}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "contain",
+                  display: clipUrl ? "block" : "none",
+                  transform: `scale(${zoom}) translate(${pan.x * 100}%, ${pan.y * 100}%)`,
+                  transformOrigin: "center center",
+                  transition: panDragRef.current || dragBox ? "none" : "transform 0.15s ease-out",
+                  pointerEvents: "none",
+                }}
                 controls={false}
                 src={clipUrl || undefined}
                 playsInline
                 preload="auto"
                 onLoadedData={() => {
                   console.log("[VR Station] Video cargado con éxito:", clipUrl);
+                  resetZoom();
                   if (videoRef.current) {
                     videoRef.current.currentTime = 0;
                     videoRef.current.play().catch(e => console.warn("Autoplay bloqueado (presione ▶ para reproducir):", e));
@@ -536,6 +665,38 @@ export default function VRStation() {
                   console.warn("[VR Station] Error cargando fuente de video:", clipUrl, e);
                 }}
               />
+
+              {/* Rectángulo de selección de área */}
+              {dragBox && (
+                <div
+                  style={{
+                    position: "absolute",
+                    left: `${Math.min(dragBox.x1, dragBox.x2) * 100}%`,
+                    top: `${Math.min(dragBox.y1, dragBox.y2) * 100}%`,
+                    width: `${Math.abs(dragBox.x2 - dragBox.x1) * 100}%`,
+                    height: `${Math.abs(dragBox.y2 - dragBox.y1) * 100}%`,
+                    border: "2px dashed #fbbf24",
+                    background: "rgba(251, 191, 36, 0.18)",
+                    pointerEvents: "none",
+                    zIndex: 10,
+                  }}
+                />
+              )}
+
+              {/* Indicador de modo / zoom activo */}
+              {clipUrl && (selectAreaMode || zoom > 1) && (
+                <div style={{
+                  position: "absolute", top: 10, left: 10, zIndex: 12,
+                  background: selectAreaMode ? "rgba(217,119,6,0.9)" : "rgba(15,23,42,0.8)",
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  color: "#fff", fontSize: 11, fontWeight: 800,
+                  padding: "4px 10px", borderRadius: 8, pointerEvents: "none",
+                }}>
+                  {selectAreaMode
+                    ? "🔲 Arrastrá sobre el video para agrandar esa zona"
+                    : `🔍 Zoom ${zoom.toFixed(1)}× · Arrastrá para mover · Doble clic para restablecer`}
+                </div>
+              )}
               {!clipUrl && (
                 <div style={{
                   position: "absolute", inset: 0,
@@ -555,31 +716,96 @@ export default function VRStation() {
 
             {/* Controles de reproducción */}
             <div style={{ padding: "16px 20px" }}>
-              {/* Velocidad */}
-              <div style={{ display: "flex", gap: 8, marginBottom: 12, alignItems: "center" }}>
-                <span style={{ fontSize: 11, color: "#64748b", fontWeight: 700, marginRight: 4 }}>
-                  VEL:
-                </span>
-                {[0.25, 0.5, 1.0].map(rate => (
+              {/* Velocidad + Zoom & Área */}
+              <div style={{ display: "flex", gap: 8, marginBottom: 12, alignItems: "center", flexWrap: "wrap", justifyContent: "space-between" }}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <span style={{ fontSize: 11, color: "#64748b", fontWeight: 700, marginRight: 2 }}>
+                    VEL:
+                  </span>
+                  {[0.25, 0.5, 1.0].map(rate => (
+                    <button
+                      key={rate}
+                      onClick={() => setRate(rate)}
+                      style={{
+                        padding: "5px 12px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: playbackRate === rate
+                          ? "linear-gradient(135deg, #3b82f6, #1d4ed8)"
+                          : "rgba(255,255,255,0.06)",
+                        color: playbackRate === rate ? "#fff" : "#94a3b8",
+                        fontWeight: 800,
+                        fontSize: 12,
+                        letterSpacing: "0.06em",
+                      }}
+                    >
+                      {rate}×
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 11, color: "#64748b", fontWeight: 700, marginRight: 2 }}>
+                    ZOOM:
+                  </span>
+                  {[1, 2, 3, 4].map(z => (
+                    <button
+                      key={z}
+                      onClick={() => z === 1 ? resetZoom() : applyZoomLevel(z)}
+                      disabled={!clipUrl}
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 8,
+                        border: "none",
+                        background: Math.round(zoom) === z && z > 1
+                          ? "linear-gradient(135deg, #f59e0b, #d97706)"
+                          : zoom === 1 && z === 1
+                          ? "rgba(255,255,255,0.14)"
+                          : "rgba(255,255,255,0.06)",
+                        color: (Math.round(zoom) === z && z > 1) || (zoom === 1 && z === 1) ? "#fff" : "#94a3b8",
+                        fontWeight: 800,
+                        fontSize: 12,
+                        opacity: clipUrl ? 1 : 0.4,
+                      }}
+                    >
+                      {z}×
+                    </button>
+                  ))}
                   <button
-                    key={rate}
-                    onClick={() => setRate(rate)}
+                    onClick={() => setSelectAreaMode(v => !v)}
+                    disabled={!clipUrl}
+                    title="Dibujá un recuadro sobre el video para hacer zoom en esa zona"
                     style={{
-                      padding: "5px 14px",
+                      padding: "5px 12px",
                       borderRadius: 8,
-                      border: "none",
-                      background: playbackRate === rate
-                        ? "linear-gradient(135deg, #3b82f6, #1d4ed8)"
-                        : "rgba(255,255,255,0.06)",
-                      color: playbackRate === rate ? "#fff" : "#94a3b8",
+                      border: selectAreaMode ? "1px solid #fbbf24" : "1px solid rgba(255,255,255,0.12)",
+                      background: selectAreaMode ? "rgba(245,158,11,0.28)" : "rgba(255,255,255,0.06)",
+                      color: selectAreaMode ? "#fde68a" : "#e2e8f0",
                       fontWeight: 800,
                       fontSize: 12,
-                      letterSpacing: "0.06em",
+                      opacity: clipUrl ? 1 : 0.4,
                     }}
                   >
-                    {rate}×
+                    🔲 Área
                   </button>
-                ))}
+                  {zoom > 1 && (
+                    <button
+                      onClick={resetZoom}
+                      title="Restablecer zoom (1×)"
+                      style={{
+                        padding: "5px 10px",
+                        borderRadius: 8,
+                        border: "1px solid rgba(239,68,68,0.35)",
+                        background: "rgba(239,68,68,0.15)",
+                        color: "#fca5a5",
+                        fontWeight: 800,
+                        fontSize: 12,
+                      }}
+                    >
+                      ↺ Reset
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Controles de salto y paso */}
