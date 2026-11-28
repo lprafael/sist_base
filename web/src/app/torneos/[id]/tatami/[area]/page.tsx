@@ -62,11 +62,13 @@ function FighterPanel({
   color,
   lado,
   reglamento,
+  ocultarNombre = false,
 }: {
   fighter: Fighter;
   color: string;
   lado: "left" | "right";
   reglamento: Reglamento;
+  ocultarNombre?: boolean;
 }) {
   const isLeft = lado === "left";
   return (
@@ -117,20 +119,22 @@ function FighterPanel({
       </div>
 
       {/* Nombre */}
-      <div
-        style={{
-          fontSize: "clamp(18px, 3vw, 32px)",
-          fontWeight: 800,
-          color: "#e2e8f0",
-          textAlign: "center",
-          marginBottom: 8,
-          maxWidth: "90%",
-          lineHeight: 1.2,
-          letterSpacing: "0.02em",
-        }}
-      >
-        {fighter.nombre || "—"}
-      </div>
+      {!ocultarNombre && (
+        <div
+          style={{
+            fontSize: "clamp(18px, 3vw, 32px)",
+            fontWeight: 800,
+            color: "#e2e8f0",
+            textAlign: "center",
+            marginBottom: 8,
+            maxWidth: "90%",
+            lineHeight: 1.2,
+            letterSpacing: "0.02em",
+          }}
+        >
+          {fighter.nombre || "—"}
+        </div>
+      )}
 
       {/* Senshu Badge */}
       {reglamento === "WKF" && fighter.senshu && (
@@ -347,6 +351,7 @@ export default function TatamiDisplay() {
   const [tiempo, setTiempo] = useState(120);
   const [corriendo, setCorriendo] = useState(false);
   const [finalizado, setFinalizado] = useState(false);
+  const [ocultarNombres, setOcultarNombres] = useState(false);
   const [vr, setVr] = useState<VRAlert>({
     activo: false, color: null, tipo: "", reviewId: null
   });
@@ -378,6 +383,7 @@ export default function TatamiDisplay() {
   const loadStats = useCallback((stats: any, defLocal?: string, defVisit?: string) => {
     if (!stats) return;
     if (typeof stats.estado === 'string') setFinalizado(stats.estado === 'finalizado');
+    if (typeof stats.ocultar_nombres === 'boolean') setOcultarNombres(stats.ocultar_nombres);
     const localData = stats.local || stats.aka || stats.blanco;
     const visitData = stats.visitante || stats.ao || stats.rojo;
 
@@ -657,6 +663,7 @@ export default function TatamiDisplay() {
             color={AKA_COLOR}
             lado="left"
             reglamento={reglamento}
+            ocultarNombre={ocultarNombres}
           />
 
           {/* Centro: cronómetro */}
@@ -724,6 +731,7 @@ export default function TatamiDisplay() {
             color={AO_COLOR}
             lado="right"
             reglamento={reglamento}
+            ocultarNombre={ocultarNombres}
           />
         </div>
 

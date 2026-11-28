@@ -56,7 +56,8 @@ export default function KarateWKFController({
         historial: typeof statsObj.visitante === 'object' && Array.isArray(statsObj.visitante.historial) ? statsObj.visitante.historial : [],
       },
       metodo_victoria: statsObj.metodo_victoria || null,
-      ganador_lado: statsObj.ganador_lado || null
+      ganador_lado: statsObj.ganador_lado || null,
+      ocultar_nombres: Boolean(statsObj.ocultar_nombres)
     };
   });
 
@@ -912,6 +913,26 @@ export default function KarateWKFController({
                 </>
               );
             })()}
+            <label
+              className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-xl text-xs font-bold text-slate-200 cursor-pointer select-none transition shadow-sm"
+              title="Ocultar los nombres de los competidores en el Marcador TV"
+            >
+              <input
+                type="checkbox"
+                checked={Boolean(estadisticas.ocultar_nombres)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setEstadisticas((prev: any) => {
+                    const n = { ...prev, ocultar_nombres: checked };
+                    sendBroadcast({ event: "SCORE_UPDATE", state: n });
+                    handleSave(estado, null, n);
+                    return n;
+                  });
+                }}
+                className="accent-red-500 w-3.5 h-3.5 cursor-pointer"
+              />
+              <span>Ocultar nombres</span>
+            </label>
             <button
               onClick={() => setShowKeyboardModal(true)}
               className="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-400 font-bold py-1.5 px-3 rounded-xl text-xs flex items-center gap-1.5 transition shadow-sm"
