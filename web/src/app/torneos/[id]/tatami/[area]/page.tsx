@@ -504,6 +504,7 @@ export default function TatamiDisplay() {
 
         ws.onopen = () => {
           setConnected(true);
+          try { ws?.send(JSON.stringify({ event: "REQUEST_SYNC" })); } catch {}
           console.log("[Tatami WS] Conectado a match", matchId);
         };
 

@@ -77,6 +77,14 @@ export default function KarateWKFController({
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
 
+  // Refs siempre actualizadas para responder REQUEST_SYNC y heartbeat sin closures viejos
+  const timerRef = useRef(timer);
+  const isRunningRef = useRef(isRunning);
+  const estadisticasRef = useRef(estadisticas);
+  useEffect(() => { timerRef.current = timer; }, [timer]);
+  useEffect(() => { isRunningRef.current = isRunning; }, [isRunning]);
+  useEffect(() => { estadisticasRef.current = estadisticas; }, [estadisticas]);
+
   const ptAka = estadisticas.local.puntos;
   const ptAo = estadisticas.visitante.puntos;
   const nombreAka = safeMatch.jugador_local_nombre || safeMatch.local_nombre || 'AKA (Rojo)';
@@ -130,7 +138,21 @@ export default function KarateWKFController({
         ws.onmessage = (evt) => {
           try {
             const msg = JSON.parse(evt.data);
-            if (msg.event === 'VR_SOLICITADO') {
+            if (msg.event === 'REQUEST_SYNC') {
+              sendBroadcast({
+                event: "TIMER_SYNC",
+                tiempo: timerRef.current,
+                corriendo: isRunningRef.current,
+                aka: estadisticasRef.current?.local?.puntos ?? 0,
+                ao: estadisticasRef.current?.visitante?.puntos ?? 0,
+              });
+              sendBroadcast({
+                event: "SCORE_UPDATE",
+                state: estadisticasRef.current,
+                tiempo: timerRef.current,
+                corriendo: isRunningRef.current,
+              });
+            } else if (msg.event === 'VR_SOLICITADO') {
               setIsRunning(false);
               setAlertaCombate(`🎥 Video Review solicitado por ${msg.competidor_color || 'Coach'}`);
             } else if (msg.event === 'VR_RESUELTO') {
@@ -194,6 +216,24 @@ export default function KarateWKFController({
         } catch {}
       }
     };
+  }, [matchId]);
+
+  // Heartbeat ligero por WebSocket cada 2s (corriendo o pausado) para que cámaras y TVs recién abiertas/recargadas se sincronicen al instante
+  useEffect(() => {
+    if (!matchId || matchId === 'demo-match') return;
+    const hb = setInterval(() => {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({
+          match_id: matchId,
+          event: "TIMER_SYNC",
+          tiempo: timerRef.current,
+          corriendo: isRunningRef.current,
+          aka: estadisticasRef.current?.local?.puntos ?? 0,
+          ao: estadisticasRef.current?.visitante?.puntos ?? 0,
+        }));
+      }
+    }, 2000);
+    return () => clearInterval(hb);
   }, [matchId]);
 
   // Chronometer

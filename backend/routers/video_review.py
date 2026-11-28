@@ -246,14 +246,17 @@ async def vr_websocket(match_id: str, websocket: WebSocket):
             if data == "ping":
                 await websocket.send_text("pong")
                 continue
-            if not puede_emitir:
-                continue
 
-            # Reenviar eventos entre clientes conectados (mesa arbitral, marcador público, juez VR)
+            # Permitir REQUEST_SYNC desde cualquier pantalla (cámara/TV) para pedir estado actual a Mesa de Control
             try:
                 import json as _json
                 msg = _json.loads(data)
                 if isinstance(msg, dict):
+                    if msg.get("event") == "REQUEST_SYNC":
+                        await vr_manager.broadcast(match_id, {"event": "REQUEST_SYNC", "match_id": match_id})
+                        continue
+                    if not puede_emitir:
+                        continue
                     if "match_id" not in msg:
                         msg["match_id"] = match_id
                     await vr_manager.broadcast(match_id, msg)

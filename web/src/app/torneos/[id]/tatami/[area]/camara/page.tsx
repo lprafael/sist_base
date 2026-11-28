@@ -548,6 +548,8 @@ export default function TatamiCameraStation() {
       sock.onopen = () => {
         if (disposed) { try { sock.close(); } catch {} return; }
         setWsConnected(true);
+        // Pedir sincronización inmediata del cronómetro y marcador a la Mesa de Control
+        try { sock.send(JSON.stringify({ event: "REQUEST_SYNC" })); } catch {}
       };
 
       sock.onmessage = (evt) => {
@@ -565,8 +567,16 @@ export default function TatamiCameraStation() {
             h.corriendo = false;
             h.lastTick = performance.now();
           } else if (msg.event === "TIMER_RESET" || msg.event === "TIMER_SYNC") {
-            if (typeof msg.tiempo === "number") h.timerMs = msg.tiempo * 1000;
+            if (typeof msg.tiempo === "number") {
+              // Evitar saltos bruscos de décimas si ya estamos corriendo en el mismo segundo
+              const targetMs = msg.tiempo * 1000;
+              if (!h.corriendo || !msg.corriendo || Math.abs(h.timerMs - targetMs) > 1200) {
+                h.timerMs = targetMs;
+              }
+            }
             if (typeof msg.corriendo === "boolean") h.corriendo = msg.corriendo;
+            if (typeof msg.aka === "number") h.akaPts = msg.aka;
+            if (typeof msg.ao === "number") h.aoPts = msg.ao;
             h.lastTick = performance.now();
           } else if (msg.event === "SCORE_UPDATE" && msg.state) {
             if (typeof msg.state.local?.puntos === "number") h.akaPts = msg.state.local.puntos;
@@ -579,6 +589,10 @@ export default function TatamiCameraStation() {
           // ALERTA DE VIDEO REVIEW SOLICITADO POR EL ÁRBITRO
           if (msg.event === "VR_SOLICITADO") {
             h.corriendo = false;
+            if (typeof msg.tiempo_cronometro === "string" && /^\d{1,2}:\d{2}$/.test(msg.tiempo_cronometro)) {
+              const [mm, ss] = msg.tiempo_cronometro.split(":").map(Number);
+              h.timerMs = (mm * 60 + ss) * 1000;
+            }
             h.lastTick = performance.now();
             setVrAlerta({
               activo: true,
