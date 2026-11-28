@@ -1147,6 +1147,7 @@ export default function KarateWKFController({
                   Tiempo de Combate
                 </span>
                 <div className="flex gap-1">
+                  <button onClick={() => setDuracion(60)} className={`px-2 py-0.5 rounded text-[10px] font-bold ${duracionCombate === 60 ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-400'}`}>1:00</button>
                   <button onClick={() => setDuracion(90)} className={`px-2 py-0.5 rounded text-[10px] font-bold ${duracionCombate === 90 ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-400'}`}>1:30</button>
                   <button onClick={() => setDuracion(120)} className={`px-2 py-0.5 rounded text-[10px] font-bold ${duracionCombate === 120 ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-400'}`}>2:00</button>
                   <button onClick={() => setDuracion(180)} className={`px-2 py-0.5 rounded text-[10px] font-bold ${duracionCombate === 180 ? 'bg-red-600 text-white' : 'bg-slate-800 text-slate-400'}`}>3:00</button>
