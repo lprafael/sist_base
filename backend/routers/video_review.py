@@ -768,54 +768,102 @@ async def subir_clip_web(
     """
     Recibe el clip de video generado por el navegador (WebM o MP4) desde la pantalla de cámara nativa.
     Guarda el archivo en el directorio de clips, actualiza el registro en DB y notifica al Juez VR.
+    Seguridad:
+      - Verifica que el combate exista siempre (404 si no existe).
+      - Si no hay sesión (cámara del tatami), exige que el combate esté en curso o tenga un VR pendiente (403).
+      - Solo acepta video/webm o video/mp4 (415) y tamaño entre 1 byte y 50 MB (400 / 413).
     """
-    await verificar_gestor_partido(session, match_id, current_user)
     import os
-    import shutil
     from pathlib import Path
 
     await _ensure_schema(session)
-    clean_rid = _valid_review_id(review_id)
 
-    # Si no se provee review_id válido, buscar el último VR activo/no resuelto para este combate
-    target_rid: Optional[int] = clean_rid
+    # 1. Verificar que el combate exista
+    match_row = (await session.execute(
+        text("SELECT id, estado FROM torneos.partidos WHERE id::text = :pid LIMIT 1"),
+        {"pid": str(match_id)},
+    )).mappings().first()
+    if not match_row:
+        raise HTTPException(status_code=404, detail="Combate no encontrado.")
+
+    # 2. Verificar permisos: si hay sesión validar gestor; si no hay sesión, exigir combate en curso o VR pendiente
+    clean_rid = _valid_review_id(review_id)
+    pending_vr_id = (await session.execute(
+        text("""
+            SELECT id FROM torneos.video_reviews
+            WHERE partido_id::text = :pid AND resuelto = FALSE
+            ORDER BY created_at DESC LIMIT 1
+        """),
+        {"pid": str(match_id)},
+    )).scalar()
+
+    if current_user is not None:
+        await verificar_gestor_partido(session, match_id, current_user)
+    else:
+        estado_match = str(match_row["estado"] or "").lower()
+        en_curso = estado_match in ("en_curso", "en_vivo", "jugando", "activo")
+        if not en_curso and not pending_vr_id:
+            raise HTTPException(
+                status_code=403,
+                detail="Solo se permite subir clips sin sesión para combates en curso o con Video Review pendiente.",
+            )
+
+    # 3. Validar tipo MIME y extensión (solo video/webm y video/mp4)
+    allowed_mimes = {"video/webm", "video/mp4"}
+    allowed_exts = {".webm", ".mp4"}
+    raw_ct = (file.content_type or "").split(";")[0].strip().lower()
+    ext = (Path(file.filename).suffix.lower() if file.filename else "")
+    if raw_ct and raw_ct not in allowed_mimes:
+        raise HTTPException(status_code=415, detail="Formato no permitido. Solo se aceptan clips video/webm o video/mp4.")
+    if ext and ext not in allowed_exts:
+        raise HTTPException(status_code=415, detail="Extensión no permitida. Solo .webm o .mp4.")
+    if not ext:
+        ext = ".mp4" if raw_ct == "video/mp4" else ".webm"
+
+    # Si no se provee review_id válido, usar el último VR activo/no resuelto para este combate
+    target_rid: Optional[int] = clean_rid or pending_vr_id
     if not target_rid:
-        q = await session.execute(
+        q2 = await session.execute(
             text("""
                 SELECT id FROM torneos.video_reviews
-                WHERE partido_id::text = :pid AND resuelto = FALSE
+                WHERE partido_id::text = :pid
                 ORDER BY created_at DESC LIMIT 1
             """),
             {"pid": str(match_id)}
         )
-        row = q.fetchone()
-        if row:
-            target_rid = row[0]
-        else:
-            q2 = await session.execute(
-                text("""
-                    SELECT id FROM torneos.video_reviews
-                    WHERE partido_id::text = :pid
-                    ORDER BY created_at DESC LIMIT 1
-                """),
-                {"pid": str(match_id)}
-            )
-            row2 = q2.fetchone()
-            target_rid = row2[0] if row2 else None
+        row2 = q2.fetchone()
+        target_rid = row2[0] if row2 else None
 
     clips_dir = os.getenv("OBS_CLIPS_DIR", "C:/Users/Public/Videos/OBS_Replays" if os.name == "nt" else "/app/clips")
     os.makedirs(clips_dir, exist_ok=True)
     _limpiar_clips_antiguos(clips_dir)
 
-    ext = Path(file.filename).suffix if file.filename else ".webm"
-    if not ext:
-        ext = ".webm"
     rid_label = str(target_rid) if target_rid else "preview"
     filename = f"replay_{match_id}_{rid_label}_{int(datetime.now().timestamp())}{ext}"
     filepath = os.path.join(clips_dir, filename)
 
-    with open(filepath, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
+    # 4. Escribir por bloques con límite estricto de 50 MB y rechazo de archivos vacíos (0 bytes)
+    MAX_CLIP_BYTES = 50 * 1024 * 1024
+    written = 0
+    try:
+        with open(filepath, "wb") as buffer:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > MAX_CLIP_BYTES:
+                    raise HTTPException(status_code=413, detail="El clip excede el límite máximo de 50 MB.")
+                buffer.write(chunk)
+        if written == 0:
+            raise HTTPException(status_code=400, detail="El archivo de video está vacío (0 bytes).")
+    except HTTPException:
+        if os.path.exists(filepath):
+            try:
+                os.remove(filepath)
+            except OSError:
+                pass
+        raise
 
     host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
     proto = request.headers.get("x-forwarded-proto") or "https"

@@ -43,7 +43,7 @@ _schema_ok = False
 
 
 async def _ensure_schema(session: AsyncSession):
-    """Agrega tournament_players.division_id (división asignada al atleta) si no existe."""
+    """Agrega tournament_players.division_id y torneos.usa_repechaje si no existen."""
     global _schema_ok
     if _schema_ok:
         return
@@ -51,6 +51,10 @@ async def _ensure_schema(session: AsyncSession):
         ALTER TABLE torneos.tournament_players
         ADD COLUMN IF NOT EXISTS division_id UUID
         REFERENCES torneos.divisiones(id) ON DELETE SET NULL
+    """))
+    await session.execute(text("""
+        ALTER TABLE torneos.torneos
+        ADD COLUMN IF NOT EXISTS usa_repechaje BOOLEAN DEFAULT FALSE
     """))
     await session.commit()
     _schema_ok = True
@@ -579,15 +583,23 @@ async def avanzar_llave_karate(session: AsyncSession, partido_id: str) -> Option
             """), {"jid": str(jug), "eid": str(eq) if eq else None, "sid": str(sig)})
             resultado["siguiente_partido"] = str(sig)
 
-        # Si acaba de finalizar una Semifinal (ronda == rondas - 1), generar automáticamente la rama de Repechaje WKF
+        # Si acaba de finalizar una Semifinal (ronda == rondas - 1), generar Repechaje WKF SOLO si el torneo tiene usa_repechaje = TRUE
         if br.get("ronda") == br.get("rondas", 0) - 1 and p.get("division_id"):
-            rama = "A" if br.get("pos", 0) == 0 else "B"
-            rep_creados = await _generar_repechaje_rama(
-                session, str(p["torneo_id"]), str(p["division_id"]), str(jug), rama,
-                int(st.get("area") or 1), st.get("modalidad") == "kata"
-            )
-            if rep_creados:
-                resultado["repechaje_generado"] = rep_creados
+            await _ensure_schema(session)
+            usa_rep = (await session.execute(text("""
+                SELECT COALESCE(usa_repechaje, FALSE)
+                    OR LOWER(COALESCE(configuracion->>'usa_repechaje', 'false')) = 'true'
+                FROM torneos.torneos
+                WHERE id = CAST(:tid AS UUID)
+            """), {"tid": str(p["torneo_id"])})).scalar()
+            if usa_rep:
+                rama = "A" if br.get("pos", 0) == 0 else "B"
+                rep_creados = await _generar_repechaje_rama(
+                    session, str(p["torneo_id"]), str(p["division_id"]), str(jug), rama,
+                    int(st.get("area") or 1), st.get("modalidad") == "kata"
+                )
+                if rep_creados:
+                    resultado["repechaje_generado"] = rep_creados
 
     # Si se cerró la Final de una división (ronda == rondas) y el torneo es ranqueable, recalcular ranking automáticamente
     if br and br.get("tipo", "principal") == "principal" and br.get("ronda") and br.get("ronda") == br.get("rondas"):
@@ -705,6 +717,40 @@ async def _generar_repechaje_rama(
 
 class RepechajeRequest(BaseModel):
     division_id: Optional[str] = None
+
+
+class RepechajeConfigRequest(BaseModel):
+    usa_repechaje: bool = False
+
+
+@router.get("/{torneo_id}/repechaje-config")
+async def obtener_config_repechaje(torneo_id: str, session: AsyncSession = Depends(get_session)):
+    await _ensure_schema(session)
+    usa_rep = (await session.execute(text("""
+        SELECT COALESCE(usa_repechaje, FALSE)
+            OR LOWER(COALESCE(configuracion->>'usa_repechaje', 'false')) = 'true'
+        FROM torneos.torneos
+        WHERE id = CAST(:tid AS UUID)
+    """), {"tid": torneo_id})).scalar()
+    return {"torneo_id": torneo_id, "usa_repechaje": bool(usa_rep)}
+
+
+@router.put("/{torneo_id}/repechaje-config")
+async def actualizar_config_repechaje(
+    torneo_id: str,
+    payload: RepechajeConfigRequest,
+    session: AsyncSession = Depends(get_session),
+    current_user: dict = Depends(get_current_user),
+):
+    await verificar_gestor_torneo(session, torneo_id, current_user)
+    await _ensure_schema(session)
+    await session.execute(text("""
+        UPDATE torneos.torneos
+        SET usa_repechaje = :ur
+        WHERE id = CAST(:tid AS UUID)
+    """), {"ur": payload.usa_repechaje, "tid": torneo_id})
+    await session.commit()
+    return {"ok": True, "usa_repechaje": payload.usa_repechaje}
 
 
 @router.post("/{torneo_id}/repechaje")

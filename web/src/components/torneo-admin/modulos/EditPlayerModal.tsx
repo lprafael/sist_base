@@ -91,8 +91,8 @@ export default function EditPlayerModal({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="relative">
-                <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">C.I. / Documento *</label>
-                <input type="text" required value={dni} onChange={e => setDni(e.target.value)} placeholder="Ej: 4567890" className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:border-blue-500" />
+                <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">C.I. / Documento (para Ranking)</label>
+                <input type="text" value={dni} onChange={e => setDni(e.target.value)} placeholder="Ej: 4567890" className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:border-blue-500" />
               </div>
               <div className="relative">
                 <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">Fecha de Nacimiento</label>

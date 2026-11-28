@@ -92,6 +92,35 @@ export default function ConfiguracionTab({ torneo, onUpdate, onSubSectionSelect 
   const [savingRankingCfg, setSavingRankingCfg] = useState(false);
   const [rankingCfgMsg, setRankingCfgMsg] = useState<string | null>(null);
 
+  // Opción de Repechaje WKF (por defecto FALSE = eliminación directa simple)
+  const [usaRepechaje, setUsaRepechaje] = useState<boolean>(false);
+  const [savingRepechaje, setSavingRepechaje] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!torneo?.id) return;
+    fetch(`${API_URL}/api/karate/torneos/${torneo.id}/repechaje-config`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && typeof d.usa_repechaje === 'boolean') setUsaRepechaje(d.usa_repechaje);
+      })
+      .catch(() => {});
+  }, [torneo?.id]);
+
+  const toggleUsaRepechaje = async (nextVal: boolean) => {
+    setUsaRepechaje(nextVal);
+    setSavingRepechaje(true);
+    try {
+      const s = JSON.parse(localStorage.getItem('user_session') || '{}');
+      const token = s.access_token || s.token || '';
+      await fetch(`${API_URL}/api/karate/torneos/${torneo.id}/repechaje-config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ usa_repechaje: nextVal }),
+      });
+    } catch {}
+    setSavingRepechaje(false);
+  };
+
   useEffect(() => {
     try {
       const s = JSON.parse(localStorage.getItem('user_session') || '{}');
@@ -670,6 +699,28 @@ export default function ConfiguracionTab({ torneo, onUpdate, onSubSectionSelect 
                   className="w-full border border-slate-300 rounded px-3 py-2 outline-none focus:border-blue-500"
                 />
               </div>
+
+              {/* Opción de Repechaje WKF (por defecto desactivado = eliminación directa simple) */}
+              {activeDeporteTab === 'artes_marciales' && (
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-black text-slate-800">🥉 Repechaje Oficial WKF (Doble 3.º puesto)</div>
+                    <p className="text-[11px] text-slate-500">
+                      Desactivado (recomendado para eliminación directa simple). Si se activa, al finalizar semifinales se generan automáticamente las ramas de repechaje A y B.
+                    </p>
+                  </div>
+                  <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-xs text-slate-800 bg-white px-3 py-1.5 rounded-lg border border-slate-300 shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={usaRepechaje}
+                      disabled={savingRepechaje}
+                      onChange={(e) => toggleUsaRepechaje(e.target.checked)}
+                      className="w-4 h-4 accent-red-600"
+                    />
+                    Activar Repechaje
+                  </label>
+                </div>
+              )}
 
               {/* Solo visible y editable para Administradores / FPK */}
               {isAdminUser && (

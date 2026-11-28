@@ -217,8 +217,10 @@ export default function RankingNacionalPublicPage() {
           ranking.length === 0 ? (
             <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-slate-500">
               <Trophy size={44} className="mx-auto mb-3 opacity-30" />
-              <p className="font-bold text-slate-700">Aún no hay puntos publicados para este filtro.</p>
-              <p className="text-xs mt-1">Los puntos aparecen automáticamente cuando un administrador marca un torneo como ranqueable y se publican sus resultados oficiales.</p>
+              <p className="font-bold text-slate-700 text-base">Todavía no hay torneos ranqueables publicados</p>
+              <p className="text-xs mt-1.5 max-w-md mx-auto">
+                Cuando la administración federativa (FPK) habilite un torneo como ranqueable y se cierren sus llaves oficiales, las posiciones aparecerán aquí automáticamente.
+              </p>
             </div>
           ) : (
             <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-x-auto">
@@ -293,7 +295,8 @@ export default function RankingNacionalPublicPage() {
         ) : dojos.length === 0 ? (
           <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center text-slate-500">
             <Building size={44} className="mx-auto mb-3 opacity-30" />
-            <p className="font-bold text-slate-700">Aún no hay puntos de dojos publicados en esta temporada.</p>
+            <p className="font-bold text-slate-700 text-base">Todavía no hay torneos ranqueables publicados</p>
+            <p className="text-xs mt-1.5">El ranking acumulado de dojos se habilitará automáticamente con el primer torneo oficial ranqueable de la temporada.</p>
           </div>
         ) : (
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-x-auto">
