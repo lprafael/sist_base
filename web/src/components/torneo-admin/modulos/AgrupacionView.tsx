@@ -31,6 +31,36 @@ export default function AgrupacionView({ torneoId }: { torneoId: string }) {
   // Pesaje Modal state
   const [showPesajeModal, setShowPesajeModal] = useState(false);
 
+  // Publicar Ranking Nacional FPK
+  const [rankingMeta, setRankingMeta] = useState<any>(null);
+  const [publishingRanking, setPublishingRanking] = useState(false);
+  const [rankingMsg, setRankingMsg] = useState<string | null>(null);
+
+  const fetchRankingMeta = async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/karate/torneos/${torneoId}/ranking/config`);
+      if (res.ok) setRankingMeta(await res.json());
+    } catch {}
+  };
+
+  const handlePublicarRanking = async () => {
+    setPublishingRanking(true);
+    setRankingMsg(null);
+    try {
+      const res = await fetch(`${API_URL}/api/karate/torneos/${torneoId}/ranking/calcular`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      const data = await res.json();
+      setRankingMsg(res.ok ? `✓ ${data.mensaje}` : `⚠️ ${data.detail || 'No se pudo calcular el ranking'}`);
+      fetchRankingMeta();
+    } catch (e: any) {
+      setRankingMsg('Error al publicar ranking: ' + e.message);
+    } finally {
+      setPublishingRanking(false);
+    }
+  };
+
   // Modal create llave
   const [isCreating, setIsCreating] = useState(false);
   const [selectedDivision, setSelectedDivision] = useState('');
@@ -43,6 +73,7 @@ export default function AgrupacionView({ torneoId }: { torneoId: string }) {
     fetchLlaves();
     fetchDivisiones();
     fetchJugadores();
+    fetchRankingMeta();
   }, [torneoId]);
 
   const getToken = () => {
@@ -196,16 +227,42 @@ export default function AgrupacionView({ torneoId }: { torneoId: string }) {
               <p className="text-slate-400 text-xs mt-0.5">Clasifica a todos los atletas habilitados según el reglamento oficial de la Federación Mundial de Karate.</p>
             </div>
           </div>
-          <button
-            id="btn-agrupar-wkf"
-            onClick={handleAgruparWKF}
-            disabled={wkfStatus.loading}
-            className="flex items-center gap-2 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all shadow-md whitespace-nowrap"
-          >
-            {wkfStatus.loading ? <Loader2 size={16} className="animate-spin" /> : <Shield size={16} />}
-            {wkfStatus.loading ? 'Agrupando...' : 'Agrupar por WKF'}
-          </button>
+          <div className="flex items-center gap-2 flex-wrap">
+            {rankingMeta?.es_ranqueable && (
+              <button
+                onClick={handlePublicarRanking}
+                disabled={publishingRanking}
+                className={`flex items-center gap-2 font-bold px-4 py-2.5 rounded-xl text-xs transition-all shadow-md whitespace-nowrap ${
+                  rankingMeta?.todas_finales_cerradas
+                    ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                    : 'bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-400/40'
+                }`}
+                title="Calcular y publicar puntos en el Ranking Nacional FPK"
+              >
+                {publishingRanking ? <Loader2 size={15} className="animate-spin" /> : <Trophy size={15} />}
+                {publishingRanking ? 'Publicando...' : `Publicar Ranking (${rankingMeta.finales_cerradas}/${rankingMeta.total_finales} finales)`}
+              </button>
+            )}
+            <button
+              id="btn-agrupar-wkf"
+              onClick={handleAgruparWKF}
+              disabled={wkfStatus.loading}
+              className="flex items-center gap-2 bg-red-600 hover:bg-red-500 disabled:opacity-60 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all shadow-md whitespace-nowrap"
+            >
+              {wkfStatus.loading ? <Loader2 size={16} className="animate-spin" /> : <Shield size={16} />}
+              {wkfStatus.loading ? 'Agrupando...' : 'Agrupar por WKF'}
+            </button>
+          </div>
         </div>
+
+        {rankingMsg && (
+          <div className="mt-3 px-4 py-2.5 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 text-xs font-bold flex items-center justify-between gap-2">
+            <span>{rankingMsg}</span>
+            <a href="/ranking" target="_blank" rel="noreferrer" className="underline text-amber-300 whitespace-nowrap">
+              Ver /ranking →
+            </a>
+          </div>
+        )}
 
         {/* Error */}
         {wkfStatus.error && (

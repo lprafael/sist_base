@@ -81,6 +81,60 @@ export default function ConfiguracionTab({ torneo, onUpdate, onSubSectionSelect 
   const [showCanalesModal, setShowCanalesModal] = useState(false);
   const [showStreamingModal, setShowStreamingModal] = useState(false);
   const [isLichessSyncModalOpen, setIsLichessSyncModalOpen] = useState(false);
+
+  // Configuración Ranking Nacional FPK (visible y editable SOLO para administradores)
+  const [isAdminUser, setIsAdminUser] = useState(false);
+  const [rankingCfg, setRankingCfg] = useState<{ es_ranqueable: boolean; coef_ranking: number; temporada: number }>({
+    es_ranqueable: false,
+    coef_ranking: 1.0,
+    temporada: new Date().getFullYear(),
+  });
+  const [savingRankingCfg, setSavingRankingCfg] = useState(false);
+  const [rankingCfgMsg, setRankingCfgMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const s = JSON.parse(localStorage.getItem('user_session') || '{}');
+      const role = String(s.role || s.rol || '').toLowerCase();
+      const admin = Boolean(s.is_admin) || ['admin', 'super', 'superadmin', 'administrador', 'fpk'].includes(role);
+      setIsAdminUser(admin);
+      if (admin && torneo?.id) {
+        fetch(`${API_URL}/api/karate/torneos/${torneo.id}/ranking/config`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d) {
+              setRankingCfg({
+                es_ranqueable: Boolean(d.es_ranqueable),
+                coef_ranking: Number(d.coef_ranking ?? 1.0),
+                temporada: Number(d.temporada ?? new Date().getFullYear()),
+              });
+            }
+          })
+          .catch(() => {});
+      }
+    } catch {}
+  }, [torneo?.id]);
+
+  const saveRankingConfig = async (nextCfg: { es_ranqueable: boolean; coef_ranking: number; temporada: number }) => {
+    setRankingCfg(nextCfg);
+    setSavingRankingCfg(true);
+    setRankingCfgMsg(null);
+    try {
+      const s = JSON.parse(localStorage.getItem('user_session') || '{}');
+      const token = s.access_token || s.token || '';
+      const res = await fetch(`${API_URL}/api/karate/torneos/${torneo.id}/ranking/config`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(nextCfg),
+      });
+      const data = await res.json();
+      setRankingCfgMsg(res.ok ? '✓ Configuración de ranking guardada.' : (data.detail || 'Error al guardar'));
+    } catch {
+      setRankingCfgMsg('Error de conexión al guardar ranking.');
+    } finally {
+      setSavingRankingCfg(false);
+    }
+  };
   // Local state for basic fields to allow typing before saving (or we can save on blur)
   const [formData, setFormData] = useState({
     nombre: torneo.nombre || '',
@@ -616,6 +670,56 @@ export default function ConfiguracionTab({ torneo, onUpdate, onSubSectionSelect 
                   className="w-full border border-slate-300 rounded px-3 py-2 outline-none focus:border-blue-500"
                 />
               </div>
+
+              {/* Solo visible y editable para Administradores / FPK */}
+              {isAdminUser && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-black uppercase text-amber-900">🏆 Ranking Nacional FPK (Solo Administrador)</div>
+                      <p className="text-[11px] text-amber-800">Solo la administración federativa puede habilitar este torneo para el Ranking Nacional y fijar su coeficiente.</p>
+                    </div>
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-xs text-slate-900 bg-white px-3 py-1.5 rounded-lg border border-amber-300">
+                      <input
+                        type="checkbox"
+                        checked={rankingCfg.es_ranqueable}
+                        disabled={savingRankingCfg}
+                        onChange={(e) => saveRankingConfig({ ...rankingCfg, es_ranqueable: e.target.checked })}
+                        className="w-4 h-4 accent-amber-600"
+                      />
+                      Torneo Ranqueable
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block font-bold text-amber-900 mb-1">Coeficiente del Torneo</label>
+                      <select
+                        value={rankingCfg.coef_ranking}
+                        disabled={savingRankingCfg}
+                        onChange={(e) => saveRankingConfig({ ...rankingCfg, coef_ranking: Number(e.target.value) })}
+                        className="w-full border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white font-bold text-slate-800"
+                      >
+                        <option value={1.5}>1.5x — Internacional</option>
+                        <option value={1.0}>1.0x — Nacional Oficial</option>
+                        <option value={0.7}>0.7x — Copa / Abierto</option>
+                        <option value={0.0}>0.0x — Festival (no puntúa)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-bold text-amber-900 mb-1">Temporada</label>
+                      <input
+                        type="number"
+                        value={rankingCfg.temporada}
+                        disabled={savingRankingCfg}
+                        onChange={(e) => setRankingCfg({ ...rankingCfg, temporada: Number(e.target.value) || new Date().getFullYear() })}
+                        onBlur={() => saveRankingConfig(rankingCfg)}
+                        className="w-full border border-amber-300 rounded-lg px-2.5 py-1.5 bg-white font-bold text-slate-800"
+                      />
+                    </div>
+                  </div>
+                  {rankingCfgMsg && <div className="text-[11px] font-bold text-amber-900">{rankingCfgMsg}</div>}
+                </div>
+              )}
               <div>
                 <label className="flex items-center gap-1 text-xs font-bold text-slate-500 mb-1 group relative w-max">
                   Subtítulo

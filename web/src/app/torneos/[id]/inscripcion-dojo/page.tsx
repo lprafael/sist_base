@@ -105,6 +105,11 @@ export default function InscripcionMasivaDojoPage() {
 
   const agregarAtletaManual = () => {
     if (!nuevoAtleta.nombre.trim()) return;
+    if (!nuevoAtleta.dni.trim() || nuevoAtleta.dni.trim().length < 4) {
+      setErrorMsg('La Cédula de Identidad (C.I. / DNI) es obligatoria para unificar el Ranking Nacional.');
+      return;
+    }
+    setErrorMsg(null);
     setAtletas((prev) => [
       { ...nuevoAtleta, selected: true, ya_inscrito: false },
       ...prev,

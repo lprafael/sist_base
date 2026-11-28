@@ -22,6 +22,7 @@ export default function EditPlayerModal({
   const [genero, setGenero] = useState(jugador.genero || '');
   const [estado, setEstado] = useState(jugador.estado || 'en_revision');
   const [modalidad, setModalidad] = useState(jugador.modalidad || '');
+  const [wkfProfileUrl, setWkfProfileUrl] = useState(jugador.wkf_profile_url || '');
   
   const [saving, setSaving] = useState(false);
 
@@ -45,6 +46,7 @@ export default function EditPlayerModal({
         genero: genero || null,
         estado,
         modalidad: modalidad || null,
+        wkf_profile_url: wkfProfileUrl.trim() || null,
         // The backend might not have estatura and peso in JugadorUpdate schema currently,
         // but we'll send it if supported.
       };
@@ -89,13 +91,18 @@ export default function EditPlayerModal({
 
             <div className="grid grid-cols-2 gap-4">
               <div className="relative">
-                <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">DNI / Documento</label>
-                <input type="text" value={dni} onChange={e => setDni(e.target.value)} className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:border-blue-500" />
+                <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">C.I. / Documento *</label>
+                <input type="text" required value={dni} onChange={e => setDni(e.target.value)} placeholder="Ej: 4567890" className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:border-blue-500" />
               </div>
               <div className="relative">
                 <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">Fecha de Nacimiento</label>
                 <input type="date" value={fecha_nacimiento} onChange={e => setFechaNacimiento(e.target.value)} className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:border-blue-500" />
               </div>
+            </div>
+
+            <div className="relative">
+              <label className="absolute -top-2.5 left-3 bg-white px-1 text-xs font-medium text-slate-500">Enlace Perfil WKF (opcional — Selección Nacional)</label>
+              <input type="url" value={wkfProfileUrl} onChange={e => setWkfProfileUrl(e.target.value)} placeholder="https://www.wkf.net/..." className="w-full border border-slate-300 rounded-lg p-3 outline-none focus:border-blue-500 text-sm" />
             </div>
 
             <div className="grid grid-cols-2 gap-4">

@@ -589,6 +589,22 @@ async def avanzar_llave_karate(session: AsyncSession, partido_id: str) -> Option
             if rep_creados:
                 resultado["repechaje_generado"] = rep_creados
 
+    # Si se cerró la Final de una división (ronda == rondas) y el torneo es ranqueable, recalcular ranking automáticamente
+    if br and br.get("tipo", "principal") == "principal" and br.get("ronda") and br.get("ronda") == br.get("rondas"):
+        try:
+            es_ranq = (await session.execute(
+                text("SELECT COALESCE(es_ranqueable, FALSE) FROM torneos.torneos WHERE id = CAST(:tid AS UUID)"),
+                {"tid": str(p["torneo_id"])},
+            )).scalar()
+            if es_ranq:
+                from routers.ranking_nacional import calcular_ranking_torneo_interno
+                await session.commit()
+                await calcular_ranking_torneo_interno(session, str(p["torneo_id"]))
+                resultado["ranking_actualizado"] = True
+                return resultado
+        except Exception as e:
+            print(f"[AVISO auto-ranking en Final]: {e}")
+
     await session.commit()
     return resultado
 
