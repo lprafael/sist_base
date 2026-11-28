@@ -1,5 +1,13 @@
-import React, { useState } from 'react';
-import { X, Printer, FileText, Award, Shield, User, CheckCircle2 } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Printer, FileText, Award, Shield, User, CheckCircle2, Video, ExternalLink } from 'lucide-react';
+
+const getApiUrl = () => {
+  if (typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1') {
+    return 'https://api.micancha.com.py';
+  }
+  return process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002';
+};
+const API_URL = getApiUrl();
 
 export default function ActaCombateWKFModal({
   match,
@@ -49,6 +57,17 @@ export default function ActaCombateWKFModal({
   const [kansaNombre, setKansaNombre] = useState('Kansa / Árbitro Central');
   const [digitadorNombre, setDigitadorNombre] = useState('Digitador de Mesa');
   const [observaciones, setObservaciones] = useState('');
+  const [vrHistorial, setVrHistorial] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (!match?.id) return;
+    fetch(`${API_URL}/api/vr/combates/${match.id}/historial`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.reviews) setVrHistorial(d.reviews);
+      })
+      .catch(() => {});
+  }, [match?.id]);
 
   const handlePrint = () => {
     const printWindow = window.open('', '_blank');
@@ -195,6 +214,34 @@ export default function ActaCombateWKFModal({
             </tbody>
           </table>
 
+          ${vrHistorial.length > 0 ? `
+            <h3>HISTORIAL OFICIAL DE VIDEO REVIEW (VR)</h3>
+            <table class="detail-table">
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>Esquina</th>
+                  <th>Reclamo</th>
+                  <th>Tiempo</th>
+                  <th>Veredicto</th>
+                  <th>Puntos</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${vrHistorial.map((v, idx) => `
+                  <tr>
+                    <td>${idx + 1}</td>
+                    <td><strong>${(v.competidor_color || '').toUpperCase()}</strong></td>
+                    <td>${v.tipo_solicitud || '-'}</td>
+                    <td><strong>${v.tiempo_cronometro || '--:--'}</strong></td>
+                    <td><strong>${v.resultado || 'PENDIENTE'}</strong></td>
+                    <td>${v.resultado === 'ACEPTADO' && v.puntos_otorgados > 0 ? `+${v.puntos_otorgados}` : '-'}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          ` : ''}
+
           <div class="winner-banner">
             <div>DICTAMEN OFICIAL Y GANADOR DEL COMBATE:</div>
             <strong>🏆 GANADOR: ${ganadorNombre} (${ganadorLado === 'local' ? 'AKA / ROJO' : 'AO / AZUL'})</strong>
@@ -304,6 +351,54 @@ export default function ActaCombateWKFModal({
             <div className="bg-amber-400/20 text-amber-300 font-black text-[10px] px-2.5 py-1 rounded-lg border border-amber-400/30">
               AUDITADO
             </div>
+          </div>
+
+          {/* Historial Oficial de Video Review (VR) */}
+          <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Video size={13} /> Historial de Video Review (VR) ({vrHistorial.length})
+              </span>
+              <span className="text-[10px] text-slate-500">Clips disponibles 5 días</span>
+            </div>
+            {vrHistorial.length === 0 ? (
+              <div className="text-[11px] text-slate-500 italic">No se registraron solicitudes de Video Review en este combate.</div>
+            ) : (
+              <div className="space-y-1.5">
+                {vrHistorial.map((v, idx) => (
+                  <div key={v.id || idx} className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className={`px-1.5 py-0.5 rounded text-[10px] font-black ${
+                        (v.competidor_color || '').toLowerCase() === 'aka' ? 'bg-red-500/20 text-red-300' : 'bg-blue-500/20 text-blue-300'
+                      }`}>
+                        {(v.competidor_color || '').toUpperCase()}
+                      </span>
+                      <span className="font-mono font-bold text-amber-300">{v.tiempo_cronometro || '--:--'}</span>
+                      <span className="text-slate-300 truncate">{v.tipo_solicitud}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`font-black text-[10px] ${
+                        v.resultado === 'ACEPTADO' ? 'text-emerald-400' :
+                        v.resultado === 'RECHAZADO' ? 'text-red-400' : 'text-amber-300'
+                      }`}>
+                        {v.resultado || 'PENDIENTE'}
+                        {v.resultado === 'ACEPTADO' && v.puntos_otorgados > 0 ? ` (+${v.puntos_otorgados})` : ''}
+                      </span>
+                      {v.clip_url && (
+                        <a
+                          href={v.clip_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30 text-[10px] font-bold"
+                        >
+                          Clip <ExternalLink size={10} />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Campos de Auditoría / Mesa */}

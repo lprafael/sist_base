@@ -70,6 +70,30 @@ export default function VRStation() {
   const [resultado, setResultado] = useState<Resultado>(null);
   const [puntos, setPuntos]     = useState(0);
 
+  // Pestaña Historial VR
+  const [activeView, setActiveView] = useState<"vivo" | "historial">("vivo");
+  const [historialVR, setHistorialVR] = useState<any[]>([]);
+  const [loadingHistorial, setLoadingHistorial] = useState(false);
+  const [filtroHistorial, setFiltroHistorial] = useState<string>("TODOS");
+  const [clipHistoricoLabel, setClipHistoricoLabel] = useState<string | null>(null);
+
+  const cargarHistorialVR = useCallback(async () => {
+    if (!torneoId) return;
+    setLoadingHistorial(true);
+    try {
+      const r = await fetch(`${API_URL}/api/vr/torneos/${torneoId}/historial`);
+      if (r.ok) {
+        const d = await r.json();
+        setHistorialVR(d.reviews || []);
+      }
+    } catch {}
+    setLoadingHistorial(false);
+  }, [torneoId]);
+
+  useEffect(() => {
+    cargarHistorialVR();
+  }, [cargarHistorialVR]);
+
   // Timer de deliberación
   const [timerSecs, setTimerSecs] = useState(DELIBERATION_SECS);
   const [timerActive, setTimerActive] = useState(false);
@@ -392,6 +416,7 @@ export default function VRStation() {
         setRequest(null);
         setTimerActive(false);
         setTimerSecs(DELIBERATION_SECS);
+        cargarHistorialVR();
       } else if (r.status === 401 || r.status === 403) {
         alert("Para emitir veredictos, iniciá sesión en esta tablet con la cuenta del organizador (micancha.com.py/torneos/login) y recargá la página.");
       } else {
@@ -494,7 +519,35 @@ export default function VRStation() {
             })}
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <button
+              onClick={() => setActiveView("vivo")}
+              style={{
+                padding: "6px 12px",
+                borderRadius: 10,
+                fontWeight: 800,
+                fontSize: 12,
+                background: activeView === "vivo" ? "#2563eb" : "rgba(255,255,255,0.06)",
+                color: "#fff",
+                border: activeView === "vivo" ? "1px solid #60a5fa" : "1px solid rgba(255,255,255,0.12)",
+              }}
+            >
+              🎥 En Vivo
+            </button>
+            <button
+              onClick={() => { setActiveView("historial"); cargarHistorialVR(); }}
+              style={{
+                padding: "6px 12px",
+                borderRadius: 10,
+                fontWeight: 800,
+                fontSize: 12,
+                background: activeView === "historial" ? "#d97706" : "rgba(255,255,255,0.06)",
+                color: activeView === "historial" ? "#000" : "#e2e8f0",
+                border: activeView === "historial" ? "1px solid #fcd34d" : "1px solid rgba(255,255,255,0.12)",
+              }}
+            >
+              📜 Historial VR ({historialVR.length})
+            </button>
             <div style={{
               width: 8, height: 8, borderRadius: "50%",
               background: connected ? "#34d399" : "#6b7280",
@@ -505,6 +558,180 @@ export default function VRStation() {
             </span>
           </div>
         </div>
+
+        {/* ─── PESTAÑA HISTORIAL DE VR ──────────────────────── */}
+        {activeView === "historial" && (
+          <div style={{
+            background: "rgba(255,255,255,0.04)",
+            border: "1px solid rgba(255,255,255,0.1)",
+            borderRadius: 16,
+            padding: 20,
+            marginBottom: 24,
+          }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 12, marginBottom: 16 }}>
+              <div>
+                <div style={{ fontWeight: 900, fontSize: 16 }}>📜 Historial de Video Review del Torneo</div>
+                <div style={{ fontSize: 12, color: "#94a3b8" }}>
+                  Registro permanente en base de datos · Los clips de video están disponibles para replay durante 5 días.
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {[
+                  { id: "TODOS", label: "Todos" },
+                  { id: "MATCH", label: "Combate Actual" },
+                  { id: "T1", label: "Tatami 1" },
+                  { id: "T2", label: "Tatami 2" },
+                  { id: "T3", label: "Tatami 3" },
+                ].map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => setFiltroHistorial(f.id)}
+                    style={{
+                      padding: "5px 11px",
+                      borderRadius: 8,
+                      fontSize: 11,
+                      fontWeight: 800,
+                      background: filtroHistorial === f.id ? "#f59e0b" : "rgba(255,255,255,0.07)",
+                      color: filtroHistorial === f.id ? "#000" : "#cbd5e1",
+                      border: "1px solid rgba(255,255,255,0.12)",
+                    }}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+                <button
+                  onClick={cargarHistorialVR}
+                  style={{
+                    padding: "5px 11px",
+                    borderRadius: 8,
+                    fontSize: 11,
+                    fontWeight: 800,
+                    background: "rgba(59,130,246,0.2)",
+                    color: "#93c5fd",
+                    border: "1px solid rgba(59,130,246,0.4)",
+                  }}
+                >
+                  ↻ Actualizar
+                </button>
+              </div>
+            </div>
+
+            {loadingHistorial ? (
+              <div style={{ textAlign: "center", padding: 32, color: "#94a3b8" }}>Cargando historial de VR...</div>
+            ) : (
+              (() => {
+                const lista = historialVR.filter((item) => {
+                  if (filtroHistorial === "MATCH") return String(item.partido_id) === String(matchId);
+                  if (filtroHistorial === "T1") return item.area === 1;
+                  if (filtroHistorial === "T2") return item.area === 2;
+                  if (filtroHistorial === "T3") return item.area === 3;
+                  return true;
+                });
+                if (lista.length === 0) {
+                  return <div style={{ textAlign: "center", padding: 32, color: "#64748b", fontSize: 13 }}>No hay registros de Video Review para este filtro.</div>;
+                }
+                return (
+                  <div style={{ overflowX: "auto" }}>
+                    <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12, minWidth: 720 }}>
+                      <thead>
+                        <tr style={{ borderBottom: "1px solid rgba(255,255,255,0.12)", color: "#94a3b8", textAlign: "left", fontSize: 11, textTransform: "uppercase" }}>
+                          <th style={{ padding: "8px 10px" }}>Hora / Tatami</th>
+                          <th style={{ padding: "8px 10px" }}>Combate</th>
+                          <th style={{ padding: "8px 10px" }}>Esquina</th>
+                          <th style={{ padding: "8px 10px" }}>Reclamo</th>
+                          <th style={{ padding: "8px 10px" }}>Tiempo</th>
+                          <th style={{ padding: "8px 10px" }}>Veredicto</th>
+                          <th style={{ padding: "8px 10px", textAlign: "right" }}>Replay</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {lista.map((item) => {
+                          const esAka = (item.competidor_color || "").toLowerCase() === "aka";
+                          const resColor =
+                            item.resultado === "ACEPTADO" ? "#34d399" :
+                            item.resultado === "RECHAZADO" ? "#f87171" :
+                            item.resultado === "MIENAI" ? "#fbbf24" : "#94a3b8";
+                          return (
+                            <tr key={item.id} style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+                              <td style={{ padding: "10px" }}>
+                                <div style={{ fontWeight: 800, color: "#f8fafc" }}>Tatami {item.area}</div>
+                                <div style={{ fontSize: 10, color: "#64748b" }}>
+                                  {item.created_at ? new Date(item.created_at).toLocaleTimeString("es-PY", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "-"}
+                                </div>
+                              </td>
+                              <td style={{ padding: "10px" }}>
+                                <div style={{ fontWeight: 700 }}>{item.aka_nombre} vs {item.ao_nombre}</div>
+                                <div style={{ fontSize: 10, color: "#64748b" }}>{item.fase || "Combate"}</div>
+                              </td>
+                              <td style={{ padding: "10px" }}>
+                                <span style={{
+                                  padding: "2px 8px", borderRadius: 999, fontWeight: 800, fontSize: 11,
+                                  background: esAka ? "rgba(239,68,68,0.2)" : "rgba(59,130,246,0.2)",
+                                  color: esAka ? "#fca5a5" : "#93c5fd",
+                                }}>
+                                  {(item.competidor_color || "").toUpperCase()}
+                                </span>
+                              </td>
+                              <td style={{ padding: "10px", fontWeight: 700 }}>{item.tipo_solicitud}</td>
+                              <td style={{ padding: "10px", fontFamily: "'Roboto Mono', monospace", fontWeight: 800, color: "#fbbf24" }}>
+                                {item.tiempo_cronometro || "--:--"}
+                              </td>
+                              <td style={{ padding: "10px", fontWeight: 900, color: resColor }}>
+                                {item.resultado || "EN REVISIÓN"}
+                                {item.resultado === "ACEPTADO" && item.puntos_otorgados > 0 ? ` (+${item.puntos_otorgados} pts)` : ""}
+                              </td>
+                              <td style={{ padding: "10px", textAlign: "right" }}>
+                                {item.clip_url ? (
+                                  <button
+                                    onClick={() => {
+                                      setClipUrl(sanitizeClipUrl(item.clip_url));
+                                      setClipHistoricoLabel(`Replay Histórico #${item.id} · T${item.area} · ${item.aka_nombre} vs ${item.ao_nombre} (${item.tiempo_cronometro || "--:--"})`);
+                                      resetZoom();
+                                      setActiveView("vivo");
+                                    }}
+                                    style={{
+                                      padding: "5px 10px",
+                                      borderRadius: 8,
+                                      fontSize: 11,
+                                      fontWeight: 800,
+                                      background: "rgba(16,185,129,0.2)",
+                                      color: "#6ee7b7",
+                                      border: "1px solid rgba(16,185,129,0.4)",
+                                    }}
+                                  >
+                                    ▶ Ver Clip (VAR)
+                                  </button>
+                                ) : (
+                                  <span style={{ fontSize: 11, color: "#64748b" }}>Sin clip</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()
+            )}
+          </div>
+        )}
+
+        {activeView === "vivo" && clipHistoricoLabel && (
+          <div style={{
+            display: "flex", alignItems: "center", justifyContent: "space-between",
+            background: "rgba(245,158,11,0.12)", border: "1px solid rgba(245,158,11,0.4)",
+            borderRadius: 12, padding: "10px 14px", marginBottom: 14, fontSize: 12, fontWeight: 800, color: "#fde68a",
+          }}>
+            <span>📼 {clipHistoricoLabel}</span>
+            <button
+              onClick={() => { setClipHistoricoLabel(null); setClipUrl(null); }}
+              style={{ background: "rgba(255,255,255,0.1)", color: "#fff", border: "none", borderRadius: 8, padding: "4px 10px", fontSize: 11, fontWeight: 700 }}
+            >
+              Cerrar replay histórico
+            </button>
+          </div>
+        )}
 
         {/* ─── Conectar a match ──────────────────────────────── */}
         {!connected && (

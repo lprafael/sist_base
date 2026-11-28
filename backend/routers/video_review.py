@@ -619,6 +619,63 @@ async def historial_video_review(
     }
 
 
+@router.get("/torneos/{torneo_id}/historial")
+async def historial_video_review_torneo(
+    torneo_id: str,
+    session: AsyncSession = Depends(get_session)
+):
+    """Lista todos los Video Reviews del torneo completo con datos del combate y tatami."""
+    await _ensure_schema(session)
+    q = await session.execute(
+        text("""
+            SELECT
+                vr.id, vr.partido_id, vr.competidor_color, vr.tipo_solicitud,
+                vr.resultado, vr.puntos_otorgados, vr.tiempo_cronometro,
+                vr.reglamento, vr.clip_url, vr.resuelto, vr.created_at, vr.resuelto_at,
+                COALESCE((p.estadisticas->>'area')::int, 1) AS area,
+                COALESCE(jl.nombre, el.nombre, 'AKA') AS aka_nombre,
+                COALESCE(jv.nombre, ev.nombre, 'AO') AS ao_nombre,
+                COALESCE(p.fase_nombre, p.fase, '') AS fase
+            FROM torneos.video_reviews vr
+            JOIN torneos.partidos p ON p.id::text = vr.partido_id::text
+            LEFT JOIN torneos.tournament_players jl ON jl.id = p.jugador_local_id
+            LEFT JOIN torneos.tournament_players jv ON jv.id = p.jugador_visitante_id
+            LEFT JOIN torneos.equipos el ON el.id = p.equipo_local_id
+            LEFT JOIN torneos.equipos ev ON ev.id = p.equipo_visitante_id
+            WHERE p.torneo_id = CAST(:tid AS UUID)
+            ORDER BY vr.created_at DESC
+            LIMIT 200
+        """),
+        {"tid": str(torneo_id)}
+    )
+    rows = q.mappings().all()
+    return {
+        "torneo_id": torneo_id,
+        "total": len(rows),
+        "reviews": [
+            {
+                "id": r["id"],
+                "partido_id": str(r["partido_id"]),
+                "competidor_color": r["competidor_color"],
+                "tipo_solicitud": r["tipo_solicitud"],
+                "resultado": r["resultado"],
+                "puntos_otorgados": r["puntos_otorgados"] or 0,
+                "tiempo_cronometro": r["tiempo_cronometro"],
+                "reglamento": r["reglamento"],
+                "clip_url": r["clip_url"],
+                "resuelto": bool(r["resuelto"]),
+                "created_at": str(r["created_at"]) if r["created_at"] else None,
+                "resuelto_at": str(r["resuelto_at"]) if r["resuelto_at"] else None,
+                "area": int(r["area"] or 1),
+                "aka_nombre": r["aka_nombre"],
+                "ao_nombre": r["ao_nombre"],
+                "fase": r["fase"],
+            }
+            for r in rows
+        ],
+    }
+
+
 # ─── 6. Actualizar URL de clip (desde OBS) ───────────────────────────────────
 
 @router.patch("/combates/{match_id}/clip/{review_id}")
