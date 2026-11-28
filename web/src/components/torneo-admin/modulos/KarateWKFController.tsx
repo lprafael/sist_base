@@ -520,13 +520,15 @@ export default function KarateWKFController({
         // En revisión: la tarjeta solo se pierde si el Juez VR rechaza el reclamo
         n[lado].video_review = 'EN_REVISION';
         setAlertaCombate(`🎥 Video Review solicitado por Coach de ${atleta}. Cronómetro pausado.`);
-        sendBroadcast({
-          event: "VR_SOLICITADO",
-          competidor_color: color,
-          tipo_solicitud: tipoSolicitud,
-          tiempo_cronometro: formatTime(timer),
-          review_id: serverReviewId || undefined
-        });
+        // El backend ya broadcasteó VR_SOLICITADO si /solicitar respondió ok; evitar disparos duplicados a la cámara
+        if (!serverReviewId) {
+          sendBroadcast({
+            event: "VR_SOLICITADO",
+            competidor_color: color,
+            tipo_solicitud: tipoSolicitud,
+            tiempo_cronometro: formatTime(timer),
+          });
+        }
         sendBroadcast({ event: "SCORE_UPDATE", state: n });
         handleSave(estado, null, n);
         return n;

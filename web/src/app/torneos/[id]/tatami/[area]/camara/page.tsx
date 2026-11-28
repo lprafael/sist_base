@@ -42,7 +42,7 @@ const getApiUrl = () => {
 const API_URL = getApiUrl();
 const WS_URL  = API_URL.replace(/^http/, "ws");
 
-const BUFFER_MAX_SECONDS = 45; // Duración máxima en memoria del búfer rodante
+const BUFFER_MAX_SECONDS = 15; // Últimos 15s en memoria (~2.5 MB para subida en 1-2s)
 
 interface VideoChunk {
   blob: Blob;
@@ -84,6 +84,8 @@ export default function TatamiCameraStation() {
   const [vrAlerta, setVrAlerta] = useState<{ activo: boolean; color: string; tipo: string } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const uploadingRef = useRef<boolean>(false);
+  const lastReviewIdRef = useRef<number | null>(null);
 
   /* ─── 0. Utilidades de Encabezado Multimedia (WebM y MP4) ─────── */
   const extractInitHeader = useCallback(async (blob: Blob, mime: string): Promise<Blob> => {
@@ -147,12 +149,12 @@ export default function TatamiCameraStation() {
       const constraints: MediaStreamConstraints = {
         audio: false,
         video: devId
-          ? { deviceId: { exact: devId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+          ? { deviceId: { exact: devId }, width: { ideal: 1280 }, height: { ideal: 720 } }
           : {
               facingMode: facingMode,
-              width: { ideal: 1920, min: 1280 },
-              height: { ideal: 1080, min: 720 },
-              frameRate: { ideal: 60, min: 30 }
+              width: { ideal: 1280, min: 640 },
+              height: { ideal: 720, min: 480 },
+              frameRate: { ideal: 30 }
             }
       };
 
@@ -200,7 +202,7 @@ export default function TatamiCameraStation() {
     try {
       const recorder = new MediaRecorder(stream, {
         mimeType: selectedMime || undefined,
-        videoBitsPerSecond: 4_000_000 // 4 Mbps para nitidez marcial óptima
+        videoBitsPerSecond: 1_500_000 // 1.5 Mbps HD 720p (~2.5 MB por clip de 15s)
       });
 
       chunksRef.current = [];
@@ -241,7 +243,7 @@ export default function TatamiCameraStation() {
       recorder.start(1000); // Genera 1 chunk por segundo
       mediaRecorderRef.current = recorder;
       setIsRecordingBuffer(true);
-      setStatusMessage("Búfer rodante activo (últimos 45s en memoria)");
+      setStatusMessage(`Búfer rodante activo (últimos ${BUFFER_MAX_SECONDS}s en memoria)`);
     } catch (err) {
       console.error("Error al iniciar MediaRecorder:", err);
       setStatusMessage("Error al crear grabador de repeticiones");
@@ -257,11 +259,15 @@ export default function TatamiCameraStation() {
   /* ─── 4. Generar y Subir Clip de Video ─────────────────────────── */
   const ensamblarYSubirClip = useCallback(
     async (reviewId?: number, tipoReclamo?: string, colorCompetidor?: string) => {
+      if (uploadingRef.current) return;
+      if (reviewId && lastReviewIdRef.current === reviewId) return;
       if (chunksRef.current.length === 0) {
         setStatusMessage("⚠️ Búfer vacío: aún no hay cuadros grabados");
         return;
       }
 
+      uploadingRef.current = true;
+      if (reviewId) lastReviewIdRef.current = reviewId;
       setSubiendoClip(true);
       setStatusMessage("⚡ Extrayendo últimos segundos del búfer rodante...");
 
@@ -351,6 +357,7 @@ export default function TatamiCameraStation() {
         console.error("Error al subir clip de video:", err);
         setStatusMessage(`❌ Error de conexión al subir clip: ${err.message}`);
       } finally {
+        uploadingRef.current = false;
         setSubiendoClip(false);
       }
     },
