@@ -78,9 +78,9 @@ export default function TournamentDetailPage() {
         return <PublicTournamentView tournament={tournament} />;
       case 'clasificacion':
         return (
-          <main className="flex-1 overflow-y-auto p-6 md:p-8 relative">
-            <h2 className="text-2xl font-black text-slate-800 mb-6 uppercase">Partidos y Clasificación</h2>
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 min-h-[60vh]">
+          <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 md:p-8 relative">
+            <h2 className="text-xl sm:text-2xl font-black text-slate-800 mb-4 sm:mb-6 uppercase">Partidos y Clasificación</h2>
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-3 sm:p-6 min-h-[60vh]">
               {tournament?.deporte === 'Ajedrez' || (tournament?.deporte || '').toLowerCase().includes('ajedrez') ? (
                 <AjedrezController torneoId={id as string} torneo={tournament} isPublic={true} />
               ) : (
@@ -91,15 +91,15 @@ export default function TournamentDetailPage() {
         );
       case 'streaming':
         return (
-          <main className="flex-1 overflow-y-auto p-6 md:p-8 relative">
+          <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 md:p-8 relative">
             <StreamingView torneoId={id as string} torneo={tournament} isPublicView={true} />
           </main>
         );
       case 'rankings':
         return (
-          <main className="flex-1 overflow-y-auto p-8 relative">
-            <h2 className="text-2xl font-black text-slate-800 mb-6 uppercase">Rankings y Encuestas</h2>
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-8 min-h-[60vh]">
+          <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8 relative">
+            <h2 className="text-xl sm:text-2xl font-black text-slate-800 mb-4 sm:mb-6 uppercase">Rankings y Encuestas</h2>
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-8 min-h-[60vh]">
                <p className="text-slate-500">Vota por los mejores jugadores del campeonato.</p>
             </div>
           </main>
@@ -107,17 +107,17 @@ export default function TournamentDetailPage() {
       case 'multimedia':
         // Require importing MultimediaView at the top
         return (
-          <main className="flex-1 overflow-y-auto p-8 relative">
-            <h2 className="text-2xl font-black text-slate-800 mb-6 uppercase">Galería Multimedia</h2>
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-8 min-h-[60vh]">
+          <main className="flex-1 min-w-0 overflow-y-auto p-4 sm:p-6 md:p-8 relative">
+            <h2 className="text-xl sm:text-2xl font-black text-slate-800 mb-4 sm:mb-6 uppercase">Galería Multimedia</h2>
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-8 min-h-[60vh]">
                <MultimediaView torneoId={id as string} isPublicView={true} torneo={tournament} />
             </div>
           </main>
         );
       case 'reconocimientos':
         return (
-          <main className="flex-1 overflow-y-auto p-6 md:p-8 relative">
-            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-6 min-h-[60vh]">
+          <main className="flex-1 min-w-0 overflow-y-auto p-3 sm:p-6 md:p-8 relative">
+            <div className="bg-white rounded-xl shadow-sm border border-slate-200 p-3 sm:p-6 min-h-[60vh]">
               <TorneoReconocimientosView 
                 torneoId={id as string} 
                 torneo={tournament} 
@@ -133,7 +133,7 @@ export default function TournamentDetailPage() {
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-100 font-sans">
+    <div className="min-h-screen flex flex-col lg:flex-row bg-slate-100 font-sans overflow-x-hidden">
       {/* Left Sidebar via Unified Component */}
       <SidebarTorneo 
         torneo={tournament} 

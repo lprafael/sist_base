@@ -113,25 +113,25 @@ export default function PublicTournamentView({ tournament }: { tournament: any }
 
   return (
     <>
-      <main className="flex-1 flex flex-col h-screen overflow-y-auto relative w-full">
+      <main className="flex-1 min-w-0 flex flex-col lg:h-screen lg:overflow-y-auto relative w-full">
         {/* Top Header */}
-        <header className="bg-white px-8 py-4 flex justify-between items-center shadow-sm z-10 sticky top-0">
-          <Link href="/buscar" className="flex items-center gap-2 text-slate-500 hover:text-slate-800 text-sm font-bold transition">
-            <ChevronLeft size={16} /> Regresar a explorar campeonatos
+        <header className="bg-white px-4 sm:px-6 lg:px-8 py-3 sm:py-4 flex flex-wrap gap-2.5 justify-between items-center shadow-sm z-10 lg:sticky lg:top-0">
+          <Link href="/buscar" className="flex items-center gap-1.5 text-slate-500 hover:text-slate-800 text-xs sm:text-sm font-bold transition">
+            <ChevronLeft size={16} /> <span className="hidden sm:inline">Regresar a explorar campeonatos</span><span className="sm:hidden">Explorar</span>
           </Link>
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-2 sm:gap-3">
             <Link 
               href={`/torneos/${tournament?.id}/tv-live`}
               target="_blank"
-              className="flex items-center gap-2 text-red-500 font-bold bg-red-50 px-4 py-2 rounded border border-red-200 hover:bg-red-100 transition text-sm"
+              className="flex items-center gap-1.5 sm:gap-2 text-red-500 font-bold bg-red-50 px-3 sm:px-4 py-1.5 sm:py-2 rounded border border-red-200 hover:bg-red-100 transition text-xs sm:text-sm"
             >
               <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               Ver EN VIVO
             </Link>
-            <button onClick={() => setIsShareModalOpen(true)} className="flex items-center gap-2 text-blue-600 font-bold bg-blue-50 px-4 py-2 rounded border border-blue-200 hover:bg-blue-100 transition text-sm">
-              <Share2 size={16} /> Compartir
+            <button onClick={() => setIsShareModalOpen(true)} className="flex items-center gap-1.5 sm:gap-2 text-blue-600 font-bold bg-blue-50 px-3 sm:px-4 py-1.5 sm:py-2 rounded border border-blue-200 hover:bg-blue-100 transition text-xs sm:text-sm">
+              <Share2 size={15} /> <span className="hidden xs:inline">Compartir</span>
             </button>
-            <button onClick={() => setIsInscriptionModalOpen(true)} className="flex items-center gap-2 text-white font-bold bg-green-600 px-6 py-2 rounded shadow hover:bg-green-700 transition text-sm">
+            <button onClick={() => setIsInscriptionModalOpen(true)} className="flex items-center gap-1.5 sm:gap-2 text-white font-bold bg-green-600 px-4 sm:px-6 py-1.5 sm:py-2 rounded shadow hover:bg-green-700 transition text-xs sm:text-sm">
               Inscribirse
             </button>
           </div>
@@ -143,45 +143,47 @@ export default function PublicTournamentView({ tournament }: { tournament: any }
            </div>
         )}
 
-        <div className="px-8 py-6 bg-slate-50/50">
-          <h1 className="text-4xl font-extrabold text-[#111827] mb-2 tracking-tight">{tournament?.nombre || 'Acá va el Título...'}</h1>
+        <div className="px-4 sm:px-6 lg:px-8 py-4 sm:py-6 bg-slate-50/50">
+          <h1 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#111827] mb-1.5 tracking-tight leading-tight">{tournament?.nombre || 'Acá va el Título...'}</h1>
           {(tournament?.subtitulo || !tournament?.nombre) && (
-            <p className="text-lg text-slate-700 font-medium">{tournament?.subtitulo || 'Acá va el subtítulo...'}</p>
+            <p className="text-sm sm:text-base lg:text-lg text-slate-700 font-medium">{tournament?.subtitulo || 'Acá va el subtítulo...'}</p>
           )}
         </div>
 
         {/* Hero Banner */}
-        <div className="relative h-64 bg-slate-800 shrink-0 border-b border-slate-200">
+        <div className="relative min-h-[210px] sm:min-h-[250px] bg-slate-800 shrink-0 border-b border-slate-200 flex flex-col justify-end overflow-hidden">
           {tournament?.imagen_banner ? (
-            <img src={tournament.imagen_banner} alt="Banner" className="w-full h-full object-cover opacity-50" />
+            <img src={tournament.imagen_banner} alt="Banner" className="absolute inset-0 w-full h-full object-cover opacity-50" />
           ) : (
-            <div className="w-full h-full bg-gradient-to-r from-slate-900 to-indigo-900 opacity-90" />
+            <div className="absolute inset-0 w-full h-full bg-gradient-to-r from-slate-900 to-indigo-900 opacity-90" />
           )}
           
-          <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
           
-          <div className="absolute bottom-6 left-8 flex gap-6 text-white text-sm">
-             <div className="flex flex-col bg-black/50 px-5 py-2.5 rounded backdrop-blur-md border border-white/10 shadow-lg">
-               <span className="text-white/60 uppercase text-[10px] font-bold tracking-widest mb-0.5">INICIO</span>
-               <span className="font-bold text-base">{formatDate(tournament?.fecha_inicio)}</span>
-             </div>
-             <div className="flex flex-col bg-black/50 px-5 py-2.5 rounded backdrop-blur-md border border-white/10 shadow-lg">
-               <span className="text-white/60 uppercase text-[10px] font-bold tracking-widest mb-0.5">FIN</span>
-               <span className="font-bold text-base">{formatDate(tournament?.fecha_fin)}</span>
-             </div>
-             <div className="flex flex-col bg-black/50 px-5 py-2.5 rounded backdrop-blur-md border border-white/10 shadow-lg">
-               <span className="text-white/60 uppercase text-[10px] font-bold tracking-widest mb-0.5">ORGANIZADOR</span>
-               <span className="font-bold text-base">{tournament?.organizador_nombre || tournament?.complejo_nombre || 'No definido'}</span>
-             </div>
+          <div className="relative z-10 p-4 sm:p-6 lg:p-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="flex flex-wrap gap-2.5 sm:gap-4 text-white text-sm">
+               <div className="flex flex-col bg-black/50 px-3.5 sm:px-5 py-2 rounded backdrop-blur-md border border-white/10 shadow-lg">
+                 <span className="text-white/60 uppercase text-[10px] font-bold tracking-widest mb-0.5">INICIO</span>
+                 <span className="font-bold text-sm sm:text-base">{formatDate(tournament?.fecha_inicio)}</span>
+               </div>
+               <div className="flex flex-col bg-black/50 px-3.5 sm:px-5 py-2 rounded backdrop-blur-md border border-white/10 shadow-lg">
+                 <span className="text-white/60 uppercase text-[10px] font-bold tracking-widest mb-0.5">FIN</span>
+                 <span className="font-bold text-sm sm:text-base">{formatDate(tournament?.fecha_fin)}</span>
+               </div>
+               <div className="flex flex-col bg-black/50 px-3.5 sm:px-5 py-2 rounded backdrop-blur-md border border-white/10 shadow-lg">
+                 <span className="text-white/60 uppercase text-[10px] font-bold tracking-widest mb-0.5">ORGANIZADOR</span>
+                 <span className="font-bold text-sm sm:text-base">{tournament?.organizador_nombre || tournament?.complejo_nombre || 'No definido'}</span>
+               </div>
+            </div>
+            <button onClick={() => setIsRulesModalOpen(true)} className="self-start sm:self-auto bg-white/15 hover:bg-white/25 backdrop-blur-md text-white px-4 sm:px-6 py-2.5 sm:py-3 flex items-center gap-2 font-bold rounded-lg transition border border-white/20 text-xs sm:text-sm shadow-lg shrink-0">
+              <FileText size={16} /> REGLAS DEL TORNEO
+            </button>
           </div>
-          <button onClick={() => setIsRulesModalOpen(true)} className="absolute bottom-6 right-8 bg-white/10 hover:bg-white/20 backdrop-blur-md text-white px-6 py-3 flex items-center gap-2 font-bold rounded-lg transition border border-white/20 text-sm shadow-lg">
-            <FileText size={18} /> REGLAS DEL TORNEO
-          </button>
         </div>
 
         {/* Transmisión en Vivo y Videos (Si está configurada) */}
         {hasStreaming && streamChannels.length > 0 && (
-          <div className="px-8 pt-8 max-w-[1400px] w-full">
+          <div className="px-4 sm:px-6 lg:px-8 pt-6 sm:pt-8 max-w-[1400px] w-full">
             <YouTubeEmbed
               channels={streamChannels}
               titulo={tournament?.nombre}
@@ -192,10 +194,10 @@ export default function PublicTournamentView({ tournament }: { tournament: any }
         )}
 
         {/* Content Grids */}
-        <div className="p-8 grid grid-cols-1 md:grid-cols-2 gap-8 max-w-[1400px] w-full pb-32">
+        <div className="p-4 sm:p-6 lg:p-8 grid grid-cols-1 md:grid-cols-2 gap-5 sm:gap-8 max-w-[1400px] w-full pb-24 sm:pb-32">
           
           {/* About Section */}
-          <div className="bg-white rounded-2xl p-8 shadow-sm border border-slate-200 h-fit">
+          <div className="bg-white rounded-2xl p-5 sm:p-8 shadow-sm border border-slate-200 h-fit">
             
             {tournament?.opcion_publicidad && tournament.opcion_publicidad !== 'ninguno' && tournament.posicion_banner === 'lateral' && (
               <PatrocinadoresCarousel patrocinadores={tournament.patrocinadores || []} posicion="lateral" />
