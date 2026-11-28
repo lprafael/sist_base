@@ -881,7 +881,7 @@ export default function KarateWKFController({
               return (
                 <>
                   <a
-                    href={`/torneos/${safeMatch.torneo_id}/tatami/${tatamiArea}`}
+                    href={`/torneos/${safeMatch.torneo_id}/tatami/${tatamiArea}?matchId=${matchId}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-black transition shadow-sm"

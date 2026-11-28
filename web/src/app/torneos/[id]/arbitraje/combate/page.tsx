@@ -207,7 +207,7 @@ export default function ArbitrajeCombatePage({ params: paramsPromise }: { params
 
           {/* Marcador Público TV */}
           <a
-            href={`/torneos/${torneoId}/tatami/${selectedTatami}`}
+            href={`/torneos/${torneoId}/tatami/${selectedTatami}${selectedMatch?.id ? `?matchId=${selectedMatch.id}` : ''}`}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-black transition shadow-sm"
