@@ -229,34 +229,25 @@ export default function TatamiCameraStation() {
   useEffect(() => {
     if (!stream || !cameraActive) return;
 
-    // Detectar el mejor MIME type soportado por el navegador
-    const mimeTypes = [
-      "video/webm;codecs=vp9,opus",
-      "video/webm;codecs=vp8,opus",
-      "video/webm",
-      "video/mp4"
-    ];
-    let selectedMime = "";
-    for (const m of mimeTypes) {
-      if (MediaRecorder.isTypeSupported(m)) {
-        selectedMime = m;
-        break;
-      }
-    }
-
     let drawInterval: ReturnType<typeof setInterval> | null = null;
     let recordStream: MediaStream = stream;
+    let usingCanvas = false;
 
     try {
       // Compositor Canvas 30fps: graba el video con el cronómetro oficial WKF (décimas) y marcador embebidos en cada frame
       const canvas = document.createElement("canvas");
-      canvas.width = 1280;
-      canvas.height = 720;
+      const trackSettings = stream.getVideoTracks()[0]?.getSettings?.();
+      const rawW = trackSettings?.width || videoRef.current?.videoWidth || 1280;
+      const rawH = trackSettings?.height || videoRef.current?.videoHeight || 720;
+      const initScale = Math.min(1, 1280 / rawW, 720 / rawH);
+      // Dimensiones fijas y pares (nunca redimensionar canvas durante MediaRecorder activo)
+      canvas.width = Math.max(2, Math.floor((rawW * initScale) / 2) * 2);
+      canvas.height = Math.max(2, Math.floor((rawH * initScale) / 2) * 2);
       const ctx = canvas.getContext("2d");
 
       if (ctx && typeof canvas.captureStream === "function") {
         let uiCounter = 0;
-        drawInterval = setInterval(() => {
+        const drawFrame = () => {
           const vid = videoRef.current;
           const nowPerf = performance.now();
           const h = hudRef.current;
@@ -268,96 +259,118 @@ export default function TatamiCameraStation() {
           h.lastTick = nowPerf;
 
           if (vid && vid.readyState >= 2) {
-            const vw = vid.videoWidth || 1280;
-            const vh = vid.videoHeight || 720;
-            const scale = Math.min(1, 1280 / vw, 720 / vh);
-            const tw = Math.round(vw * scale);
-            const th = Math.round(vh * scale);
-            if (canvas.width !== tw || canvas.height !== th) {
-              canvas.width = tw;
-              canvas.height = th;
-            }
             ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-
-            // Formatear cronómetro con décimas (MM:SS.d)
-            const totalTenths = Math.ceil(h.timerMs / 100);
-            const mins = Math.floor(totalTenths / 600);
-            const secs = Math.floor((totalTenths % 600) / 10);
-            const tenths = totalTenths % 10;
-            const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
-
-            // Dibujar HUD oficial WKF en esquina superior izquierda
-            const pad = Math.max(12, Math.round(canvas.width * 0.015));
-            const boxH = Math.max(44, Math.round(canvas.height * 0.08));
-            const boxW = Math.round(boxH * 6.8);
-            const fontSizeTime = Math.round(boxH * 0.56);
-            const fontSizeMeta = Math.round(boxH * 0.30);
-
-            ctx.save();
-            ctx.fillStyle = "rgba(8, 13, 28, 0.85)";
-            ctx.strokeStyle = h.timerMs <= 0 ? "#ef4444" : h.timerMs <= 15000 ? "#f59e0b" : "rgba(255,255,255,0.25)";
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            if (typeof ctx.roundRect === "function") {
-              ctx.roundRect(pad, pad, boxW, boxH, 10);
-            } else {
-              ctx.rect(pad, pad, boxW, boxH);
-            }
-            ctx.fill();
-            ctx.stroke();
-
-            // Punto de estado (verde corriendo / ámbar pausa / rojo tiempo cumplido)
-            const dotR = Math.max(5, Math.round(boxH * 0.12));
-            ctx.beginPath();
-            ctx.arc(pad + dotR * 2.2, pad + boxH / 2, dotR, 0, Math.PI * 2);
-            ctx.fillStyle = h.timerMs <= 0 ? "#ef4444" : h.corriendo ? "#22c55e" : "#f59e0b";
-            ctx.fill();
-
-            // Cronómetro principal con décimas
-            ctx.font = `900 ${fontSizeTime}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-            ctx.textBaseline = "middle";
-            ctx.fillStyle = h.timerMs <= 0 ? "#f87171" : h.timerMs <= 15000 ? "#fbbf24" : "#ffffff";
-            ctx.fillText(timeStr, pad + dotR * 4.2, pad + boxH / 2 + 1);
-
-            // Separador vertical
-            const sepX = pad + Math.round(boxW * 0.50);
-            ctx.strokeStyle = "rgba(255,255,255,0.2)";
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(sepX, pad + 8);
-            ctx.lineTo(sepX, pad + boxH - 8);
-            ctx.stroke();
-
-            // Marcador AKA - AO y estado
-            ctx.font = `900 ${fontSizeMeta}px system-ui, sans-serif`;
-            ctx.fillStyle = "#f87171";
-            ctx.fillText(`AKA ${h.akaPts}`, sepX + 12, pad + boxH * 0.34);
-            ctx.fillStyle = "#94a3b8";
-            ctx.fillText("·", sepX + Math.round(boxW * 0.19), pad + boxH * 0.34);
-            ctx.fillStyle = "#60a5fa";
-            ctx.fillText(`AO ${h.aoPts}`, sepX + Math.round(boxW * 0.23), pad + boxH * 0.34);
-
-            ctx.font = `700 ${Math.round(fontSizeMeta * 0.85)}px system-ui, sans-serif`;
-            ctx.fillStyle = h.timerMs <= 0 ? "#fca5a5" : h.corriendo ? "#86efac" : "#cbd5e1";
-            const statusTxt = h.timerMs <= 0 ? "FIN TIEMPO" : h.corriendo ? `T${area} · EN CURSO` : `T${area} · YAME`;
-            ctx.fillText(statusTxt, sepX + 12, pad + boxH * 0.72);
-            ctx.restore();
-
-            // Actualizar badge visual en pantalla del celular cada ~200ms
-            uiCounter++;
-            if (uiCounter % 6 === 0) {
-              setHudDisplay({ tiempo: timeStr, corriendo: h.corriendo, aka: h.akaPts, ao: h.aoPts });
-            }
+          } else {
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
           }
-        }, 33);
 
+          // Formatear cronómetro con décimas (MM:SS.d)
+          const totalTenths = Math.ceil(h.timerMs / 100);
+          const mins = Math.floor(totalTenths / 600);
+          const secs = Math.floor((totalTenths % 600) / 10);
+          const tenths = totalTenths % 10;
+          const timeStr = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${tenths}`;
+
+          // Dibujar HUD oficial WKF en esquina superior izquierda
+          const pad = Math.max(12, Math.round(canvas.width * 0.015));
+          const boxH = Math.max(44, Math.round(canvas.height * 0.08));
+          const boxW = Math.round(boxH * 6.8);
+          const fontSizeTime = Math.round(boxH * 0.56);
+          const fontSizeMeta = Math.round(boxH * 0.30);
+
+          ctx.save();
+          ctx.fillStyle = "rgba(8, 13, 28, 0.85)";
+          ctx.strokeStyle = h.timerMs <= 0 ? "#ef4444" : h.timerMs <= 15000 ? "#f59e0b" : "rgba(255,255,255,0.25)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === "function") {
+            ctx.roundRect(pad, pad, boxW, boxH, 10);
+          } else {
+            ctx.rect(pad, pad, boxW, boxH);
+          }
+          ctx.fill();
+          ctx.stroke();
+
+          // Punto de estado (verde corriendo / ámbar pausa / rojo tiempo cumplido)
+          const dotR = Math.max(5, Math.round(boxH * 0.12));
+          ctx.beginPath();
+          ctx.arc(pad + dotR * 2.2, pad + boxH / 2, dotR, 0, Math.PI * 2);
+          ctx.fillStyle = h.timerMs <= 0 ? "#ef4444" : h.corriendo ? "#22c55e" : "#f59e0b";
+          ctx.fill();
+
+          // Cronómetro principal con décimas
+          ctx.font = `900 ${fontSizeTime}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = h.timerMs <= 0 ? "#f87171" : h.timerMs <= 15000 ? "#fbbf24" : "#ffffff";
+          ctx.fillText(timeStr, pad + dotR * 4.2, pad + boxH / 2 + 1);
+
+          // Separador vertical
+          const sepX = pad + Math.round(boxW * 0.50);
+          ctx.strokeStyle = "rgba(255,255,255,0.2)";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(sepX, pad + 8);
+          ctx.lineTo(sepX, pad + boxH - 8);
+          ctx.stroke();
+
+          // Marcador AKA - AO y estado
+          ctx.font = `900 ${fontSizeMeta}px system-ui, sans-serif`;
+          ctx.fillStyle = "#f87171";
+          ctx.fillText(`AKA ${h.akaPts}`, sepX + 12, pad + boxH * 0.34);
+          ctx.fillStyle = "#94a3b8";
+          ctx.fillText("·", sepX + Math.round(boxW * 0.19), pad + boxH * 0.34);
+          ctx.fillStyle = "#60a5fa";
+          ctx.fillText(`AO ${h.aoPts}`, sepX + Math.round(boxW * 0.23), pad + boxH * 0.34);
+
+          ctx.font = `700 ${Math.round(fontSizeMeta * 0.85)}px system-ui, sans-serif`;
+          ctx.fillStyle = h.timerMs <= 0 ? "#fca5a5" : h.corriendo ? "#86efac" : "#cbd5e1";
+          const statusTxt = h.timerMs <= 0 ? "FIN TIEMPO" : h.corriendo ? `T${area} · EN CURSO` : `T${area} · YAME`;
+          ctx.fillText(statusTxt, sepX + 12, pad + boxH * 0.72);
+          ctx.restore();
+
+          // Actualizar badge visual en pantalla del celular cada ~200ms
+          uiCounter++;
+          if (uiCounter % 6 === 0) {
+            setHudDisplay({ tiempo: timeStr, corriendo: h.corriendo, aka: h.akaPts, ao: h.aoPts });
+          }
+        };
+
+        drawFrame();
+        drawInterval = setInterval(drawFrame, 33);
         recordStream = canvas.captureStream(30);
+        usingCanvas = true;
       }
 
-      const recorder = new MediaRecorder(recordStream, {
-        mimeType: selectedMime || undefined,
-        videoBitsPerSecond: 1_500_000 // 1.5 Mbps HD 720p (~2.5 MB por clip de 15s)
-      });
+      // Detectar el mejor MIME type SOLO VIDEO (canvas.captureStream no tiene pista de audio; pedir ",opus" rompe MediaRecorder en Chrome/Android)
+      const mimeTypes = usingCanvas
+        ? ["video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm", "video/mp4"]
+        : ["video/webm;codecs=vp8,opus", "video/webm;codecs=vp9,opus", "video/webm", "video/mp4"];
+      let selectedMime = "";
+      for (const m of mimeTypes) {
+        if (MediaRecorder.isTypeSupported(m)) {
+          selectedMime = m;
+          break;
+        }
+      }
+
+      let recorder: MediaRecorder;
+      try {
+        recorder = new MediaRecorder(recordStream, {
+          mimeType: selectedMime || undefined,
+          videoBitsPerSecond: 1_500_000 // 1.5 Mbps HD 720p (~2.5 MB por clip de 15s)
+        });
+      } catch (canvasRecErr) {
+        // Fallback automático al stream directo de cámara si el dispositivo no soporta MediaRecorder sobre canvas
+        console.warn("Fallback a stream directo de cámara:", canvasRecErr);
+        if (drawInterval) {
+          clearInterval(drawInterval);
+          drawInterval = null;
+        }
+        recorder = new MediaRecorder(stream, {
+          videoBitsPerSecond: 1_500_000
+        });
+      }
 
       chunksRef.current = [];
       headerBlobRef.current = null;
