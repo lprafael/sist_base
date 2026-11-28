@@ -56,7 +56,8 @@ export default function KarateWKFController({
         historial: typeof statsObj.visitante === 'object' && Array.isArray(statsObj.visitante.historial) ? statsObj.visitante.historial : [],
       },
       metodo_victoria: statsObj.metodo_victoria || null,
-      ganador_lado: statsObj.ganador_lado || null
+      ganador_lado: statsObj.ganador_lado || null,
+      ocultar_nombres: Boolean(statsObj.ocultar_nombres)
     };
   });
 
@@ -263,7 +264,8 @@ export default function KarateWKFController({
       local: { puntos: 0, yuko: 0, waza_ari: 0, ippon: 0, senshu: false, jogai: 0, penalizaciones: 0, video_review: 'ACTIVE', historial: [] },
       visitante: { puntos: 0, yuko: 0, waza_ari: 0, ippon: 0, senshu: false, jogai: 0, penalizaciones: 0, video_review: 'ACTIVE', historial: [] },
       metodo_victoria: null,
-      ganador_lado: null
+      ganador_lado: null,
+      ocultar_nombres: Boolean(estadisticas.ocultar_nombres)
     };
 
     setEstadisticas(freshStats);
@@ -880,7 +882,7 @@ export default function KarateWKFController({
               return (
                 <>
                   <a
-                    href={`/torneos/${safeMatch.torneo_id}/tatami/${tatamiArea}`}
+                    href={`/torneos/${safeMatch.torneo_id}/tatami/${tatamiArea}?matchId=${matchId}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-black transition shadow-sm"
@@ -1162,6 +1164,24 @@ export default function KarateWKFController({
               >
                 <RotateCcw size={13} /> Reiniciar Todo
               </button>
+
+              <label className="mt-2 w-full py-1.5 px-3 rounded-xl flex items-center justify-center gap-2 bg-slate-800/70 hover:bg-slate-800 text-slate-200 border border-slate-700 cursor-pointer select-none text-[11px] font-bold transition">
+                <input
+                  type="checkbox"
+                  checked={Boolean(estadisticas.ocultar_nombres)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setEstadisticas((prev: any) => {
+                      const n = { ...prev, ocultar_nombres: checked };
+                      sendBroadcast({ event: "SCORE_UPDATE", state: n });
+                      handleSave(estado, null, n);
+                      return n;
+                    });
+                  }}
+                  className="accent-red-500 w-3.5 h-3.5 cursor-pointer"
+                />
+                Omitir nombres en marcador
+              </label>
 
               {/* Ajuste fino de segundos (Retrotraer tiempo ordenado por el árbitro central) */}
               <div className="mt-3 pt-2.5 border-t border-slate-800/80">
