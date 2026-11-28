@@ -360,6 +360,7 @@ export default function TatamiDisplay() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastDuracionRef = useRef<number | null>(null);
 
   /* ─── Cronómetro local ─────────────────────────────────────────── */
   useEffect(() => {
@@ -384,6 +385,10 @@ export default function TatamiDisplay() {
     if (!stats) return;
     if (typeof stats.estado === 'string') setFinalizado(stats.estado === 'finalizado');
     if (typeof stats.ocultar_nombres === 'boolean') setOcultarNombres(stats.ocultar_nombres);
+    if (typeof stats.duracion_combate === 'number' && stats.duracion_combate !== lastDuracionRef.current) {
+      lastDuracionRef.current = stats.duracion_combate;
+      setTiempo(stats.duracion_combate);
+    }
     const localData = stats.local || stats.aka || stats.blanco;
     const visitData = stats.visitante || stats.ao || stats.rojo;
 

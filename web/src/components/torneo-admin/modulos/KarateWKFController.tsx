@@ -57,12 +57,17 @@ export default function KarateWKFController({
       },
       metodo_victoria: statsObj.metodo_victoria || null,
       ganador_lado: statsObj.ganador_lado || null,
-      ocultar_nombres: Boolean(statsObj.ocultar_nombres)
+      ocultar_nombres: Boolean(statsObj.ocultar_nombres),
+      duracion_combate: typeof statsObj.duracion_combate === 'number' ? statsObj.duracion_combate : 120
     };
   });
 
-  const [duracionCombate, setDuracionCombate] = useState<number>(120); // 2:00 por defecto
-  const [timer, setTimer] = useState<number>(120);
+  const [duracionCombate, setDuracionCombate] = useState<number>(() => {
+    const raw = safeMatch.estadisticas || {};
+    const statsObj = typeof raw === 'string' ? (() => { try { return JSON.parse(raw) || {}; } catch { return {}; } })() : raw;
+    return typeof statsObj.duracion_combate === 'number' ? statsObj.duracion_combate : 120;
+  });
+  const [timer, setTimer] = useState<number>(duracionCombate);
   const [isRunning, setIsRunning] = useState(false);
   const [alertaCombate, setAlertaCombate] = useState<string | null>(null);
   const [hanteiModal, setHanteiModal] = useState<{ visible: boolean; ganador: string | null; motivo: string; status: string } | null>(null);
@@ -279,6 +284,12 @@ export default function KarateWKFController({
     setDuracionCombate(secs);
     setTimer(secs);
     setIsRunning(false);
+    setEstadisticas((prev: any) => {
+      const n = { ...prev, duracion_combate: secs };
+      sendBroadcast({ event: "SCORE_UPDATE", state: n, tiempo: secs, corriendo: false });
+      handleSave(estado, null, n);
+      return n;
+    });
     sendBroadcast({ event: "TIMER_SYNC", tiempo: secs, corriendo: false });
     setAlertaCombate(`⏱️ Tiempo establecido a ${formatTime(secs)}`);
   };
