@@ -681,7 +681,7 @@ export default function TatamiCameraStation() {
             title="Cronómetro oficial embebido en cada frame del Video Review"
           >
             <span className={`w-2 h-2 rounded-full ${hudDisplay.corriendo ? "bg-emerald-400 animate-pulse" : "bg-amber-400"}`} />
-            <span className="text-sm tracking-tight text-white">{hudDisplay.time}</span>
+            <span className="text-sm tracking-tight text-white">{hudDisplay.tiempo}</span>
             <span className="text-[10px] font-sans font-bold text-slate-300 border-l border-white/20 pl-2">
               <span className="text-red-400">{hudDisplay.aka}</span>
               {" - "}
